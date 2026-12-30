@@ -4,9 +4,9 @@ const app = document.getElementById("app");
 const statusLine = document.getElementById("status-line");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-document.getElementById("today-line").textContent =
-  new Intl.DateTimeFormat("en-NG", {weekday:"long", day:"numeric", month:"long", year:"numeric", timeZone:"Africa/Lagos"})
-    .format(new Date()) + " · Lagos briefing";
+const searchState = {q:"", category:"", hours:"168"};
+let globeInstance = null;
+function destroyGlobe(){ if(globeInstance){ globeInstance.destroy(); globeInstance=null; } }
 
 function ago(iso) {
   const mins = Math.max(0, (Date.now() - new Date(iso)) / 60000);
@@ -59,6 +59,8 @@ function normalise(e) {
     severityLabel: e.severity_label || scoreLabel(Number(e.severity || 0)),
     confidenceText: e.confidence_label_plain || confidenceLabel(Number(e.confidence || 0)),
     sectors: e.affected_sector_labels || (e.affected_sectors || []).map((s) => SECTOR_LABELS[s] || s.replaceAll("_", " ")),
+    heat: Number(e.heat || Math.max(Number(e.severity||0), Number(e.nigeria_impact||0))),
+    continent: e.continent || "World",
     publisher: e.source_label || (e.sources && e.sources[0] && (e.sources[0].publisher || e.sources[0].name)) || "Source",
   };
 }
@@ -186,48 +188,190 @@ function briefingSummary(events) {
   return text;
 }
 
+function heatBand(e){
+  if(e.heat>=7.5 || e.nigeria_impact>=7) return "Critical heat";
+  if(e.heat>=5.5 || e.nigeria_impact>=4.5) return "Elevated heat";
+  if(e.heat>=4) return "Watch heat";
+  return "Monitored";
+}
+function selectedPanel(e){
+  if(!e) return `<div class="selected-signal"><p class="kicker">Selected signal</p>
+    <h2>No mapped signal selected</h2><p>Choose a glowing point or a signal from the list.</p></div>`;
+  return `<div class="selected-signal">
+    <p class="kicker">${esc(heatBand(e))} · ${esc(e.continent)}</p>
+    <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
+    <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${ago(e.occurred_at)}</p>
+    <p>${esc(e.summary)}</p>
+    <p class="selected-why"><strong>Why Nigeria should care:</strong> ${esc(e.why)}</p>
+    ${reportingLine(e)}
+    <div class="signal-metrics" aria-label="Signal assessment">
+      <span>Heat <b>${e.heat.toFixed(1)}/10</b></span>
+      <span>Nigeria impact <b>${Number(e.nigeria_impact).toFixed(1)}/10</b></span>
+      <span>Seriousness <b>${Number(e.severity).toFixed(1)}/10</b></span>
+    </div>
+    <a class="button-primary signal-open" href="#/event/${esc(e.id)}">Open full briefing</a>
+  </div>`;
+}
+function globeHero(points, continents, heading = "The world, live. Nigeria in focus.") {
+  const counts = Object.entries(continents || {}).sort((a,b)=>b[1]-a[1]);
+  const top = [...points].sort((a,b)=>b.heat-a.heat).slice(0,8);
+  return `<section class="globe-hero" aria-label="Worldwide event globe">
+    <div class="globe-stage" id="globe-stage"></div>
+    <div class="globe-overlay globe-copy">
+      <p class="kicker">Catalyst Radar · Worldwide coverage</p>
+      <h1>${esc(heading)}</h1>
+      <p class="globe-dek">Every glow is a grouped development. Heat blends how serious it is, how much it could matter to Nigeria, and how strongly it is reported.</p>
+      <div class="globe-stats" aria-label="Globe coverage">
+        <span><b>${points.length}</b> mapped signals</span>
+        <span><b>${counts.length}</b> regions</span>
+        <span><b>${points.filter(e=>e.briefing_scope==="main").length}</b> Nigeria briefing</span>
+        <span><b>${points.filter(e=>e.briefing_scope!=="main").length}</b> world watch</span>
+      </div>
+      <div class="continent-strip" aria-label="Signals by continent">
+        ${counts.map(([name,count])=>`<span>${esc(name)} <b>${count}</b></span>`).join("")}
+      </div>
+    </div>
+    <aside class="globe-overlay globe-panel" aria-label="Selected event and top signals">
+      <div id="selected-signal">${selectedPanel(top[0])}</div>
+      <div class="globe-controls" aria-label="Globe controls">
+        <button type="button" id="globe-pause">Pause rotation</button>
+        <button type="button" id="globe-reset">Reset to Nigeria</button>
+        <button type="button" id="globe-zoom-in" aria-label="Zoom in">+</button>
+        <button type="button" id="globe-zoom-out" aria-label="Zoom out">−</button>
+      </div>
+      <div class="heat-legend" aria-label="Heat legend">
+        <span><i class="heat-critical"></i>Critical / high Nigeria impact</span>
+        <span><i class="heat-elevated"></i>Elevated</span>
+        <span><i class="heat-watch"></i>Watch</span>
+        <span><i class="heat-monitored"></i>Monitored world signal</span>
+      </div>
+      <h2 class="signal-list-title">Hottest signals</h2>
+      <ol class="signal-list">
+        ${top.map((e,i)=>`<li><button type="button" data-signal="${esc(e.id)}">
+          <span class="signal-rank">${String(i+1).padStart(2,"0")}</span>
+          <span><strong>${esc(e.headline)}</strong><small>${esc(e.location)} · ${esc(e.continent)} · Heat ${e.heat.toFixed(1)}/10</small></span>
+        </button></li>`).join("")}
+      </ol>
+      <p class="globe-help">Drag to rotate · Scroll or pinch to zoom · Click a glow to inspect · Double-click to open</p>
+    </aside>
+    <div class="globe-fallback" id="globe-fallback" hidden>
+      <h2>Globe unavailable in this browser</h2>
+      <p>The ranked signal list still works. Open any story from the list or briefing below.</p>
+    </div>
+  </section>`;
+}
+function mountGlobe(points){
+  destroyGlobe();
+  const stage=document.getElementById("globe-stage");
+  const selected=document.getElementById("selected-signal");
+  if(!stage) return;
+  const byId=new Map(points.map(e=>[e.id,e]));
+  const update=(point,open=false)=>{
+    const e=byId.get(point.id) || normalise(point);
+    if(selected) selected.innerHTML=selectedPanel(e);
+    document.querySelectorAll("[data-signal]").forEach(btn=>
+      btn.classList.toggle("active",btn.dataset.signal===e.id));
+    if(open) location.hash=`#/event/${e.id}`;
+  };
+  globeInstance = window.CatalystGlobe ? window.CatalystGlobe.mount(stage, points, {onSelect:update}) : null;
+  if(!globeInstance){
+    const fb=document.getElementById("globe-fallback");
+    if(fb) fb.hidden=false;
+    stage.innerHTML=`<div class="globe-no-canvas"><strong>Worldwide signals</strong><span>${points.length} mapped developments across ${new Set(points.map(e=>e.continent)).size} regions.</span></div>`;
+  }
+  document.querySelectorAll("[data-signal]").forEach(btn=>{
+    btn.onclick=()=>{
+      const e=byId.get(btn.dataset.signal);
+      if(!e) return;
+      update(e,false);
+      if(globeInstance) globeInstance.focusPoint(e);
+    };
+  });
+  const pause=document.getElementById("globe-pause");
+  if(pause) pause.onclick=()=>{
+    if(!globeInstance) return;
+    pause.textContent=globeInstance.toggleAuto() ? "Pause rotation" : "Resume rotation";
+  };
+  const reset=document.getElementById("globe-reset");
+  if(reset) reset.onclick=()=>{ if(globeInstance) globeInstance.reset(); if(pause) pause.textContent="Pause rotation"; };
+  const zin=document.getElementById("globe-zoom-in");
+  if(zin) zin.onclick=()=>globeInstance && globeInstance.zoomBy(1.18);
+  const zout=document.getElementById("globe-zoom-out");
+  if(zout) zout.onclick=()=>globeInstance && globeInstance.zoomBy(0.85);
+}
+function searchDesk(){
+  return `<section class="search-desk" aria-label="Search and filter the briefing">
+    <form id="search-form">
+      <div class="field field-search"><label for="search-input">Search the briefing</label>
+        <input id="search-input" type="search" value="${esc(searchState.q)}" placeholder="Try oil, naira, flood, Kaduna, shipping…" autocomplete="off"></div>
+      <div class="field"><label for="category-filter">Subject</label>
+        <select id="category-filter">
+          ${[["","All subjects"],["energy","Energy and fuel"],["economy","Money and economy"],["conflict","Security"],["disaster","Disaster and weather"],["health","Health"],["politics","Politics and government"],["transport","Transport and trade routes"],["food","Food and farming"],["technology","Technology"],["world","World"]]
+            .map(([v,l])=>`<option value="${v}" ${searchState.category===v?"selected":""}>${l}</option>`).join("")}
+        </select></div>
+      <div class="field"><label for="hours-filter">Time covered</label>
+        <select id="hours-filter">
+          ${[["24","Past 24 hours"],["168","Past 7 days"],["720","Past 30 days"]]
+            .map(([v,l])=>`<option value="${v}" ${searchState.hours===v?"selected":""}>${l}</option>`).join("")}
+        </select></div>
+      <button class="button-primary" type="submit">Search</button>
+      <button class="button-quiet" type="button" id="clear-search">Clear</button>
+    </form>
+  </section>`;
+}
+function bindSearch(){
+  const form=document.getElementById("search-form");
+  if(!form) return;
+  form.onsubmit=(e)=>{
+    e.preventDefault();
+    searchState.q=document.getElementById("search-input").value.trim();
+    searchState.category=document.getElementById("category-filter").value;
+    searchState.hours=document.getElementById("hours-filter").value;
+    viewFeed();
+  };
+  document.getElementById("clear-search").onclick=clearSearch;
+}
+
+
 async function viewFeed() {
   setNav("feed");
-  const q = document.getElementById("search-input").value.trim();
-  const cat = document.getElementById("category-filter").value;
-  const hours = document.getElementById("hours-filter").value;
+  const q = searchState.q, cat = searchState.category, hours = searchState.hours;
   const params = new URLSearchParams({hours, limit: 60});
   if (q) params.set("q", q);
   if (cat) params.set("category", cat);
-  loading("Preparing your briefing", "Grouping duplicate reports and putting the most important developments first.");
-  statusLine.textContent = "Checking the latest reporting…";
+  loading("Opening the worldwide radar", "Loading the globe, grouping duplicate reports and ranking Nigeria consequence.");
+  statusLine.textContent = "Checking worldwide reporting…";
   try {
-    const [data, impact] = await Promise.all([
+    const [data, impact, mapData] = await Promise.all([
       api(`/api/feed?${params}`),
       api(`/api/nigeria-impact?hours=${hours}`).catch(() => ({sectors: []})),
+      api(`/api/map?hours=${hours}`).catch(() => ({points: [], continents: {}})),
     ]);
     const events = data.events.map(normalise);
     const worldWatch = (data.world_watch || []).map(normalise);
+    const points = (mapData.points || []).map(normalise);
     const filtered = q || cat;
     const briefingCount = filtered ? events.length : Math.min(events.length, 10);
-    statusLine.textContent = events.length
-      ? filtered
-        ? `${events.length} matching ${events.length === 1 ? "story" : "stories"}, ordered by importance for Nigeria, seriousness and support.`
-        : `Top ${briefingCount} briefing from ${events.length} tracked main ${events.length === 1 ? "story" : "stories"}, balanced across subjects so repetitive local incidents do not bury national stories.`
-      : "No stories match this search yet.";
+    statusLine.textContent = points.length
+      ? `${points.length} mapped signals worldwide · Top ${briefingCount} Nigeria briefing from ${events.length} tracked main stories.`
+      : "Worldwide globe loaded; no mapped signals in this window yet.";
     if (!events.length) {
-      app.innerHTML = `<section class="empty"><h2>Nothing matches yet</h2>
+      app.innerHTML = globeHero(points, mapData.continents) + searchDesk() + `<section class="empty"><h2>Nothing matches yet</h2>
         <p>That does not mean nothing happened. Try a wider time period, a different subject, or a simpler search word.</p>
         <p><button class="button-quiet" id="empty-clear">Clear search and filters</button></p></section>`;
+      mountGlobe(points); bindSearch();
       document.getElementById("empty-clear").onclick = clearSearch;
       return;
     }
     const [lead, ...rest] = events;
-    // First screen is a tight briefing: lead + nine ranked stories.
-    // Everything else follows under More developments.
     const ranked = rest.slice(0, filtered ? 11 : 9);
     const more = rest.slice(filtered ? 11 : 9);
-    app.innerHTML = `
-      <section class="briefing-head">
-        <p class="kicker">${filtered ? "Search results" : "Today's briefing"}</p>
-        <h1 class="page-title">${filtered ? "What we found" : "What Nigeria should know now"}</h1>
+    app.innerHTML = globeHero(points, mapData.continents) + searchDesk() + `
+      <section class="briefing-head" id="briefing">
+        <p class="kicker">${filtered ? "Search results" : "Nigeria briefing"}</p>
+        <h2 class="page-title">${filtered ? "What we found" : "What Nigeria should know now"}</h2>
         <p class="briefing-summary">${briefingSummary(events)}</p>
-        <p class="byline">Only developments with a concrete Nigeria consequence enter this briefing. Publisher strength is shown on every story: official record, multiple outlets, one outlet, or developing.</p>
+        <p class="byline">The globe is worldwide. This briefing below is stricter: only developments with a concrete Nigeria consequence enter it.</p>
       </section>
       <div class="front-grid">
         <div>${leadStory(lead)}</div>
@@ -242,10 +386,12 @@ async function viewFeed() {
         <div class="more-grid">${more.map(storyBlock).join("")}</div>
       </section>` : ""}
       ${worldWatch.length && !filtered ? `<section class="world-watch">
-        <div class="section-head"><h2>World Watch</h2><p>Notable abroad, kept out of the main Nigeria briefing</p></div>
-        <p class="dek">These items are tracked for escalation, but no direct Nigeria consequence has been established. Routine distant earthquakes and low-impact world stories do not lead this site.</p>
+        <div class="section-head"><h2>World Watch</h2><p>Major abroad, kept out of the main Nigeria briefing</p></div>
+        <p class="dek">These signals appear on the globe because coverage is worldwide. They stay out of the Nigeria briefing until a direct consequence is established.</p>
         <div class="more-grid">${worldWatch.map(storyBlock).join("")}</div>
       </section>` : ""}`;
+    mountGlobe(points);
+    bindSearch();
   } catch {
     statusLine.textContent = "Live reporting could not be loaded. Showing clearly labelled examples only.";
     app.innerHTML = `<section class="error-box"><h2>Live briefing unavailable</h2>
@@ -343,60 +489,29 @@ async function viewImpact() {
 
 async function viewMap() {
   setNav("map");
-  statusLine.textContent = "Map of the past 7 days. Nigeria is marked for orientation.";
-  app.innerHTML = `
-    <section class="briefing-head">
-      <p class="kicker">Map</p>
-      <h1 class="page-title">Where developments were reported</h1>
-      <p class="dek">Each circle is one grouped story. Bigger circles are more serious. Red means high importance for Nigeria, amber means moderate, and blue means lower direct importance.</p>
-    </section>
-    <div class="map-wrap"><canvas id="map" width="1120" height="560" role="img"
-      aria-label="World map showing reported event locations"></canvas></div>
-    <div class="map-legend">
-      <span><span class="legend-dot" style="background:#9e1b1b"></span>High importance for Nigeria</span>
-      <span><span class="legend-dot" style="background:#c47b00"></span>Moderate importance</span>
-      <span><span class="legend-dot" style="background:#1d4e6b"></span>Lower direct importance</span>
-      <span><span class="legend-dot" style="background:#175c36"></span>Nigeria</span>
-    </div>
-    <div id="map-list"><p>Loading mapped stories…</p></div>`;
-  let points = [];
-  try { points = (await api("/api/map?hours=168")).points.map(normalise); }
-  catch { document.getElementById("map-list").innerHTML = errorBox("Map data unavailable", "We could not load event locations."); }
-  const canvas = document.getElementById("map");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#efe8d6"; ctx.fillRect(0, 0, 1120, 560);
-  ctx.strokeStyle = "#cfc3a6"; ctx.lineWidth = 1;
-  ctx.fillStyle = "#6b6252"; ctx.font = "13px Georgia";
-  for (let lon = -180; lon <= 180; lon += 30) {
-    const x = (lon + 180) / 360 * 1120;
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 560); ctx.stroke();
-  }
-  for (let lat = -60; lat <= 60; lat += 30) {
-    const y = (90 - lat) / 180 * 560;
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1120, y); ctx.stroke();
-  }
-  ctx.strokeStyle = "#191510"; ctx.beginPath();
-  ctx.moveTo(0, 280); ctx.lineTo(1120, 280); ctx.stroke();
-  ctx.fillText("Equator", 12, 272);
-  const nx = (8 + 180) / 360 * 1120, ny = (90 - 9) / 180 * 560;
-  ctx.fillStyle = "#175c36"; ctx.beginPath(); ctx.arc(nx, ny, 7, 0, 7); ctx.fill();
-  ctx.font = "bold 16px Georgia"; ctx.fillText("Nigeria", nx + 11, ny + 5);
-  for (const p of points) {
-    if (p.latitude == null || p.longitude == null) continue;
-    const x = (Number(p.longitude) + 180) / 360 * 1120;
-    const y = (90 - Number(p.latitude)) / 180 * 560;
-    ctx.fillStyle = p.nigeria_impact >= 7 ? "#9e1b1b" : p.nigeria_impact >= 4.5 ? "#c47b00" : "#1d4e6b";
-    ctx.globalAlpha = .82;
-    ctx.beginPath(); ctx.arc(x, y, 4 + Number(p.severity || 0) * .75, 0, 7); ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-  const list = document.getElementById("map-list");
-  if (list && points.length) {
-    list.innerHTML = `<div class="section-head"><h2>Mapped stories</h2><p>${points.length} grouped ${points.length === 1 ? "story" : "stories"}</p></div>
-      <ol class="ranked">${points.slice(0, 15).map((e, i) => rankedStory(e, i + 1)).join("")}</ol>`;
-  } else if (list) {
-    list.innerHTML = `<section class="empty"><h2>No mapped stories yet</h2><p>Stories without a reliable location are kept in the briefing but left off the map.</p></section>`;
+  loading("Opening the worldwide globe", "Loading mapped signals from every continent.");
+  statusLine.textContent = "Worldwide globe · Nigeria marked as home base.";
+  try {
+    const data = await api("/api/map?hours=168");
+    const points = (data.points || []).map(normalise);
+    const byContinent = {};
+    for (const e of points) (byContinent[e.continent] ||= []).push(e);
+    app.innerHTML = globeHero(points, data.continents, "Every continent. Every major signal.") + `
+      <section class="briefing-head">
+        <p class="kicker">World map</p>
+        <h2 class="page-title">Where developments were reported</h2>
+        <p class="dek">Country borders and continents are drawn on the globe. Heat shows where serious, Nigeria-relevant or strongly corroborated developments are concentrated. Nigeria is highlighted as home base, not as the boundary of coverage.</p>
+      </section>
+      ${Object.entries(byContinent).sort((a,b)=>b[1].length-a[1].length).map(([continent, items]) => `
+        <section>
+          <div class="section-head"><h2>${esc(continent)}</h2><p>${items.length} mapped ${items.length===1?"signal":"signals"}</p></div>
+          <ol class="ranked">${items.slice(0,10).map((e,i)=>rankedStory(e,i+1)).join("")}</ol>
+        </section>`).join("")}
+      ${points.length ? "" : `<section class="empty"><h2>No mapped signals yet</h2><p>Stories without a reliable location stay in the briefing but off the globe.</p></section>`}`;
+    mountGlobe(points);
+  } catch {
+    statusLine.textContent = "Globe data could not be loaded.";
+    app.innerHTML = errorBox("Globe unavailable", "We could not load worldwide event locations.");
   }
 }
 
@@ -543,12 +658,11 @@ async function viewHealth() {
 }
 
 function clearSearch() {
-  document.getElementById("search-input").value = "";
-  document.getElementById("category-filter").value = "";
-  document.getElementById("hours-filter").value = "168";
+  searchState.q = ""; searchState.category = ""; searchState.hours = "168";
   if ((location.hash || "#/") !== "#/") location.hash = "#/"; else viewFeed();
 }
 function route() {
+  destroyGlobe();
   const hash = location.hash || "#/";
   const [, page, arg] = hash.split("/");
   if (page === "event") return viewEvent(arg);
@@ -559,10 +673,6 @@ function route() {
   if (page === "health") return viewHealth();
   return viewFeed();
 }
-document.getElementById("search-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  if ((location.hash || "#/") !== "#/") location.hash = "#/"; else viewFeed();
-});
-document.getElementById("clear-search").addEventListener("click", clearSearch);
+
 window.addEventListener("hashchange", route);
 route();

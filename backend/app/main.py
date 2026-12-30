@@ -64,7 +64,12 @@ def nigeria_impact(hours: int = Query(168, ge=1, le=24 * 30)):
 @app.get("/api/map")
 def map_data(hours: int = Query(168, ge=1, le=24 * 30), min_impact: float = 0):
     points = store.map_points(hours=hours, min_impact=min_impact)
-    return {"count": len(points), "points": points}
+    continents: dict[str, int] = {}
+    for point in points:
+        name = point.get("continent") or "World"
+        continents[name] = continents.get(name, 0) + 1
+    return {"count": len(points), "points": points, "continents": continents,
+            "coverage": "worldwide: Nigeria briefing, World Watch and major global developments"}
 
 @app.get("/api/data-health")
 def data_health():
@@ -75,7 +80,7 @@ def methodology():
     return {"scores": METHODOLOGY,
             "sources": [
                 {"name": "Nigerian publisher RSS", "type": "Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay and Nairametrics headlines and descriptions, checked every 15 minutes", "cost": "free"},
-                {"name": "Al Jazeera RSS", "type": "global reporting filtered to oil, food, shipping, money, regional security and other high-transmission stories", "cost": "free"},
+                {"name": "Al Jazeera, BBC, Guardian, UN News, ReliefWeb, ABC Australia, CBC and Japan Times RSS", "type": "worldwide reporting for the globe and World Watch; only stories with a concrete Nigeria consequence enter the main briefing", "cost": "free"},
                 {"name": "News reporting feed", "type": "global news signals grouped by article and matched across publishers so duplicates do not repeat", "cost": "free"},
                 {"name": "USGS", "type": "official earthquake monitoring; routine distant quakes go to World Watch, not the main briefing", "cost": "free"},
                 {"name": "NASA EONET", "type": "official natural-event tracking; only hazards with a Nigeria or regional path enter the main briefing", "cost": "free"},

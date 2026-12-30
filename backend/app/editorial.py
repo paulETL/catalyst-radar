@@ -9,6 +9,7 @@ facts, and no generic "effect not clear yet" filler in the main briefing.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 NIGERIAN_PUBLISHERS = {
     "Premium Times", "Punch", "Vanguard", "ThisDay", "TheCable", "Daily Post",
@@ -34,6 +35,7 @@ WEST_AFRICA = ["Cameroon", "Niger", "Chad", "Benin", "Ghana", "Mali",
 NOISE_PATTERNS = [
     r"\b(opinion|editorial|column|reflection|reflections|commentary)\b",
     r"\b(celebrity|entertainment|music video|album|movie|film premiere|fashion|beauty|lifestyle|grocery store|taste of home|second sleep|middle ages)\b",
+    r"\b(quilox|nightclub|hugged (?:the )?man who slapped|slapped me|how i hugged|davido|wizkid|burna boy|tiwa savage|nollywood gossip|red carpet|baby mama|baby daddy)\b",
     r"\b(promoted|sponsored|advertorial)\b",
     r"\b(football|soccer|premier league|champions league|goalkeeper|striker|transfer window|match preview)\b",
     r"\b(promotes? \d+ academics|appoints? .*professor|convocation|matriculation)\b",
@@ -52,16 +54,31 @@ TRANSMISSION_PATTERNS = [
 ]
 
 
+@lru_cache(maxsize=1024)
+def _compiled(pattern: str):
+    # Editorial rules pass hundreds of distinct pattern strings; compiling
+    # them per event thrashes the re cache.  Compile each once.
+    return re.compile(pattern, re.I)
+
+
 def _has(text: str, patterns) -> bool:
-    return any(re.search(p, text, re.I) for p in patterns)
+    return any(_compiled(p).search(text) for p in patterns)
+
+
+_PLACE_PATTERNS = [(place, _compiled(r"\b" + re.escape(place) + r"\b"))
+                   for place in NIGERIA_PLACES + WEST_AFRICA]
+_NIGERIA_PLACE_RE = _compiled(
+    r"\b(?:" + "|".join(re.escape(p) for p in NIGERIA_PLACES) + r")\b")
+_WEST_AFRICA_RE = _compiled(
+    r"\b(?:" + "|".join(re.escape(p) for p in WEST_AFRICA) + r")\b")
 
 
 def _place(location: str, headline: str) -> str:
     loc = (location or "").split(",")[0].strip()
     if loc and loc.lower() not in {"nigeria", "location unclear", "location not specified"}:
         return loc
-    for place in NIGERIA_PLACES + WEST_AFRICA:
-        if re.search(r"\b" + re.escape(place) + r"\b", headline, re.I):
+    for place, pattern in _PLACE_PATTERNS:
+        if pattern.search(headline):
             return place
     return "Nigeria"
 
@@ -172,8 +189,7 @@ def specific_why(*, headline: str, summary: str = "", category: str = "world",
     """Concrete Nigeria consequence, or None if we cannot articulate one."""
     text = f"{headline} {summary}".lower()
     place = _specific_place(location, headline, summary)
-    in_nigeria = country == "Nigeria" or _has(
-        f"{headline} {location}", [r"\b" + re.escape(p) + r"\b" for p in NIGERIA_PLACES])
+    in_nigeria = country == "Nigeria" or bool(_NIGERIA_PLACE_RE.search(f"{headline} {location}"))
 
     if _has(text, [r"concert.*death|death.*concert|stampede|crowd crush|fatal concert|manhunt.*concert|concert.*manhunt"]):
         return (f"Families in {place} are dealing with deaths and injuries, while promoters, venues and "
@@ -263,7 +279,7 @@ def specific_why(*, headline: str, summary: str = "", category: str = "world",
         return (f"People in {place} are directly exposed to this security incident: movement, markets and "
                 "public services can be disrupted, and the response will show whether local protection is "
                 "strong enough to prevent a repeat.")
-    if category == "conflict" and border_story and _has(f"{headline} {location}", [r"\b" + re.escape(p) + r"\b" for p in WEST_AFRICA]):
+    if category == "conflict" and border_story and bool(_WEST_AFRICA_RE.search(f"{headline} {location}")):
         return (f"Violence in {place} matters to Nigeria through border communities, displacement into "
                 "northern states, smuggling and armed-group movement, and pressure on joint security operations.")
 
@@ -465,7 +481,7 @@ def specific_unknowns(*, headline: str, category: str = "world",
 def editorial_scope(*, headline: str, summary: str = "", category: str = "world",
                     country: str = "", location: str = "", publisher: str = "",
                     source: str = "", severity: float = 0, nigeria_impact: float = 0,
-                    is_demo: bool = False) -> tuple[str, str, str | None]:
+                    is_demo: bool = False, mentions: int = 1) -> tuple[str, str, str | None]:
     """Return (scope, reason, why). Scope: main | world | exclude."""
     text = f"{headline} {summary} {location}".lower()
     why = specific_why(headline=headline, summary=summary, category=category,
@@ -498,11 +514,10 @@ def editorial_scope(*, headline: str, summary: str = "", category: str = "world"
             return "world", "notable official hazard abroad", why
         return "exclude", "routine distant hazard", None
 
-    nigeria_subject = country == "Nigeria" or _has(
-        f"{headline} {location}", [r"\b" + re.escape(p) + r"\b" for p in NIGERIA_PLACES])
+    nigeria_subject = country == "Nigeria" or bool(_NIGERIA_PLACE_RE.search(f"{headline} {location}"))
     nigerian_publisher = publisher in NIGERIAN_PUBLISHERS
     transmission = [name for pattern, name in TRANSMISSION_PATTERNS if re.search(pattern, text)]
-    west_africa = _has(f"{headline} {location}", [r"\b" + re.escape(p) + r"\b" for p in WEST_AFRICA])
+    west_africa = bool(_WEST_AFRICA_RE.search(f"{headline} {location}"))
 
     if location.lower().startswith("location unclear") and not transmission:
         return "exclude", "false or unsupported Nigeria geocode", None
@@ -514,6 +529,23 @@ def editorial_scope(*, headline: str, summary: str = "", category: str = "world"
         return "main", "West Africa consequence for Nigeria", why
     if why and transmission and nigeria_impact >= 5.5:
         return "main", f"global {transmission[0]} transmission to Nigeria", why
+    # Worldwide globe coverage: major global developments are tracked in
+    # World Watch even when no Nigeria transmission path is established.
+    # They do not enter the Nigeria briefing, but the globe is not blind
+    # outside Nigeria/Africa.
+    major_global = _has(text, [
+        r"\b(killed|dead|deaths|attack|airstrike|missile|explosion|earthquake|"
+        r"flood|wildfire|hurricane|cyclone|volcano|tsunami|outbreak|epidemic|"
+        r"election|coup|summit|sanctions?|tariffs?|oil|shipping|market crash|"
+        r"interest rates?|inflation|war|ceasefire|hostages?)\b"])
+    global_publisher = publisher in {"BBC", "Al Jazeera", "Guardian", "Reuters",
+                                     "Associated Press", "France 24", "DW", "UN News", "ReliefWeb",
+                                     "ABC Australia", "CBC", "Japan Times"}
+    if country and country != "Nigeria" and major_global and (
+            severity >= 6.5 or mentions >= 25 or global_publisher):
+        return "world", "major world development", why
+    if mentions >= 50 and category in CONSEQUENCE_CATEGORIES | {"politics"}:
+        return "world", "widely reported world development", why
     if severity >= 8 and category in {"conflict", "disaster", "economy", "energy"}:
         return "world", "major world development", why
     if why and nigeria_impact >= 4.5 and category in CONSEQUENCE_CATEGORIES:

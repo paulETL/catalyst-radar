@@ -39,9 +39,23 @@ SECTORS: dict[str, list[str]] = {
     "health": ["fever", "mortality", "maternal", "outbreak", "cholera", "ebola", "disease", "hospital", "vaccine"],
 }
 
+_TERM_PATTERNS: dict[str, re.Pattern] = {}
+
+
+def _term_pattern(term: str):
+    # Compile each scoring term once; per-event recompilation thrashes the
+    # re cache when combined with editorial/geography patterns.
+    key = term.strip()
+    pattern = _TERM_PATTERNS.get(key)
+    if pattern is None:
+        pattern = re.compile(r"\b" + re.escape(key) + r"\b")
+        _TERM_PATTERNS[key] = pattern
+    return pattern
+
+
 def _hits(text: str, terms: list[str]) -> int:
     # Word-boundary match so e.g. "port" does not fire inside "reported".
-    return sum(1 for t in terms if re.search(r"\b" + re.escape(t.strip()) + r"\b", text))
+    return sum(1 for t in terms if _term_pattern(t).search(text))
 
 def categorize(text: str, default: str = "world") -> str:
     t = text.lower()

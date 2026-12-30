@@ -21,7 +21,12 @@ no manual posting.
   and publisher links.
 - **Nigeria Impact** — sector exposure (fuel/energy, FX, food, shipping,
   security, weather, policy, travel) with calm/watch/elevated/critical status.
-- **Map** — lightweight canvas plot, no map tiles or API key.
+- **Worldwide globe first** — immersive rotating globe with recognisable
+  continents, country borders, atmosphere, graticule and an event heat layer.
+  Drag to rotate, scroll/pinch to zoom, click a glow or hottest-signal list
+  item to inspect it. Nigeria is highlighted as home base; coverage is
+  worldwide. Boundaries are vendored Natural Earth data: no tiles, no key,
+  no CDN dependency.
 - **Search & filters** — keyword, category, time window.
 - **Watchlists** — keywords/categories/countries + minimum Nigeria impact,
   with live matching-event preview (email digest is the next step).
@@ -33,7 +38,7 @@ no manual posting.
 | Source | Type | Cadence |
 |---|---|---|
 | Nigerian publisher RSS | Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay, Nairametrics | Every 15 minutes |
-| Al Jazeera RSS | Global reporting, filtered to high-transmission stories | Every 15 minutes |
+| Al Jazeera / BBC / Guardian RSS | Worldwide reporting for the globe and World Watch; Nigeria briefing remains consequence-gated | Every 15 minutes |
 | GDELT 2.0 | Media-derived global event signals | 15-minute files |
 | USGS | Official earthquake feed | Polled each round |
 | NASA EONET | Official natural events | Polled each round |
@@ -50,7 +55,7 @@ labelled demo seed events load so the product is never a blank page.
 ## Architecture
 
 ```
-Nigerian RSS / Al Jazeera / GDELT / USGS / NASA EONET
+Nigerian RSS / Al Jazeera / BBC / Guardian / GDELT / USGS / NASA EONET
         │  (systemd timer, every 15 min; one source failing never blocks others)
         ▼
 Ingestion ──► editorial gate ──► corroboration merge ──► impact engine
@@ -95,7 +100,7 @@ cd backend && ../.venv/bin/python -m app.parquet_export
 | `GET /api/search?q=` | Keyword search |
 | `GET /api/events/{id}` | Event detail + related |
 | `GET /api/nigeria-impact` | Sector status + top impact events |
-| `GET /api/map` | Map points |
+| `GET /api/map` | Worldwide globe points with heat, continent, status and Nigeria impact |
 | `GET/POST/DELETE /api/watchlists` | Watchlists with matching preview |
 | `GET /api/data-health` | Ingestion runs, last success per source |
 | `GET /api/methodology` | Scoring rules, sources, limits |

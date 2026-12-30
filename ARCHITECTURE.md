@@ -12,7 +12,7 @@
 
 1. **Ingestion** (`backend/app/sources.py`, `ingest.py`)
    - Nigerian publisher RSS (Premium Times, Punch, Vanguard, Daily Post,
-     Channels TV, BusinessDay, ThisDay, Nairametrics), Al Jazeera RSS,
+     Channels TV, BusinessDay, ThisDay, Nairametrics), Al Jazeera/BBC/Guardian RSS,
      GDELT 2.0 15-minute export files, USGS GeoJSON, NASA EONET JSON.
    - RSS descriptions are the factual base. Thin main-briefing items may be
      enriched from article-page metadata only: robots-aware, sequential,
@@ -56,7 +56,7 @@
 6. **Frontend** (`frontend/`)
    - Dependency-free editorial briefing (newsroom masthead, lead signal,
      ranked briefing list, Nigeria exposure rail) for the server or
-     Cloudflare Pages: briefing, story detail, Nigeria exposure, canvas map
+     Static frontend: globe-first homepage, briefing, story detail, Nigeria exposure, worldwide heat globe (vendored Natural Earth boundaries, canvas orthographic projection)
      (no tiles/key), search/filters, watchlists, methodology, data health.
      Labelled demo fallback if the API is down.
 

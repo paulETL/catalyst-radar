@@ -13,6 +13,7 @@ from .presentation import clean_location, country_name, headline_from_url, publi
 from .editorial import (NIGERIA_PLACES, WEST_AFRICA, editorial_scope,
                         is_truncated_headline, repair_headline)
 from .scoring import categorize, score_event, rank_score
+from .geography import detect_place as _geo_detect_place, locate_event
 
 UA = {"User-Agent": "CatalystRadar/1.0 (Nigeria-impact event radar; contact via site)"}
 
@@ -128,7 +129,7 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
             "Daily Post", "Sahara Reporters", "Channels TV"}
         nigeria = (country.upper() in {"NI", "NG", "NGA"} or "nigeria" in geo.lower()) and (
             specific_place or nigerian_publisher or any(t in slug for t in nigeria_terms))
-        major = mentions >= 25 and goldstein <= -4
+        major = (mentions >= 15 and goldstein <= -3) or mentions >= 40
         transmission_slug = any(t in slug for t in (
             "oil", "crude", "opec", "fuel", "wheat", "grain", "fertilizer",
             "fertiliser", "shipping", "canal", "suez", "red sea", "tariff",
@@ -140,7 +141,7 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
         if noise_slug:
             continue
         if not nigeria and not (mentions >= min_mentions and major and
-                                (transmission_slug or mentions >= 60)):
+                                (transmission_slug or mentions >= 40 or goldstein <= -5)):
             continue
         verb = EVENT_VERB.get(row[G["event_code"]][:2], "event")
         place = clean_location(row[G["geo_name"]], country)
@@ -234,6 +235,13 @@ RSS_FEEDS = [
     ("ThisDay", "https://www.thisdaylive.com/feed/"),
     ("Nairametrics", "https://nairametrics.com/feed/"),
     ("Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
+    ("BBC", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+    ("Guardian", "https://www.theguardian.com/world/rss"),
+    ("UN News", "https://news.un.org/feed/subscribe/en/news/all/rss.xml"),
+    ("ReliefWeb", "https://reliefweb.int/updates/rss.xml"),
+    ("ABC Australia", "https://www.abc.net.au/news/feed/51120/rss.xml"),
+    ("CBC", "https://www.cbc.ca/webfeed/rss/rss-world"),
+    ("Japan Times", "https://www.japantimes.co.jp/feed/"),
 ]
 _RSS_CATEGORY = [
     ("health", ("health", "medical", "disease")),
@@ -277,19 +285,7 @@ def _rss_date(value: str = "") -> str:
             return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 def _detect_place(text: str, publisher: str) -> tuple[str, str]:
-    for place in NIGERIA_PLACES:
-        if re.search(r"\b" + re.escape(place) + r"\b", text, re.I):
-            if place.lower() in {"nigeria", "nigerian", "naira", "dangote", "nnpc", "cbn", "inec", "aedc", "boko haram", "iswap"}:
-                return "Nigeria", "Nigeria"
-            return f"{place}, Nigeria", "Nigeria"
-    for place in WEST_AFRICA + ["Libya", "Ukraine", "Russia", "China", "United States",
-                                "Israel", "Gaza", "Sudan", "Ethiopia", "Kenya"]:
-        if re.search(r"\b" + re.escape(place) + r"\b", text, re.I):
-            return place, place
-    if publisher in {"Premium Times", "Punch", "Vanguard", "Daily Post", "Channels TV",
-                     "BusinessDay", "ThisDay", "Nairametrics"}:
-        return "Nigeria", "Nigeria"
-    return "", ""
+    return _geo_detect_place(text, publisher)
 
 def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
     """Parse RSS/Atom, keep only editorially useful items."""
@@ -334,8 +330,10 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
                 if any(t in cat_text for t in terms):
                     category = cat; break
         region, country = _detect_place(f"{title} {summary} {' '.join(categories)}", publisher)
+        geo = locate_event(headline=title, summary=summary, country=country, location=region)
         ev = {"title": title, "summary": summary, "category": category,
-              "country": country, "region": region, "latitude": None, "longitude": None,
+              "country": geo["country"] or country, "region": region,
+              "latitude": geo["latitude"], "longitude": geo["longitude"],
               "occurred_at": _rss_date(field("pubDate", "published", "updated")),
               "source": f"RSS: {publisher}", "url": url, "mentions": 1,
               "publisher": publisher, "feed_categories": categories}
@@ -343,7 +341,7 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
         scope, _reason, why = editorial_scope(
             headline=title, summary=summary, category=category, country=country,
             location=region, publisher=publisher, source=ev["source"],
-            severity=ev["severity"], nigeria_impact=ev["nigeria_impact"])
+            severity=ev["severity"], nigeria_impact=ev["nigeria_impact"], mentions=1)
         if scope == "exclude":
             continue
         ev["briefing_scope"] = scope
@@ -522,7 +520,7 @@ async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
                 headline=ev["title"], summary=ev["summary"], category=ev["category"],
                 country=ev.get("country", ""), location=ev.get("region", ""),
                 publisher=ev.get("publisher", ""), source=ev["source"],
-                severity=ev["severity"], nigeria_impact=ev["nigeria_impact"])
+                severity=ev["severity"], nigeria_impact=ev["nigeria_impact"], mentions=1)
             ev["briefing_scope"] = scope
             if why:
                 ev["why_it_matters"] = why

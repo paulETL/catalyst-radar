@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib, json, re, sqlite3
+import hashlib, json, re, sqlite3, time
 from datetime import datetime, timezone
 from pathlib import Path
 from .editorial import briefing_order
@@ -69,6 +69,63 @@ class Store:
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
         self.conn.commit()
+        # Presented/merged snapshot cache.  Presentation + corroboration is
+        # the expensive read path; it only changes when ingestion writes.
+        # Keyed by a DB version fingerprint (see _db_version) with a short
+        # TTL for freshness decay, capped for the 1GB single-worker server.
+        self._snapshot_cache: dict[tuple, tuple[float, int, list[dict]]] = {}
+        self._local_version = 0
+
+    def _db_version(self) -> tuple:
+        """Fingerprint that changes when any process writes events.
+
+        PRAGMA data_version moves when another connection commits (the
+        ingestion timer is a separate process); count/last_seen/mentions
+        and the latest ingestion run catch same-second writes.  The local
+        counter covers writes through this connection.
+        """
+        try:
+            data_version = self.conn.execute("PRAGMA data_version").fetchone()[0]
+        except Exception:
+            data_version = 0
+        row = self.conn.execute(
+            "SELECT COUNT(*) c, COALESCE(MAX(last_seen_at),'') m, "
+            "COALESCE(SUM(mentions),0) s FROM events").fetchone()
+        run = self.conn.execute(
+            "SELECT COALESCE(MAX(id),0) r FROM ingestion_runs").fetchone()
+        return (self._local_version, data_version, row["c"], row["m"],
+                row["s"], run["r"])
+
+    def _invalidate_cache(self) -> None:
+        self._local_version += 1
+        self._snapshot_cache.clear()
+
+    def _merged_snapshot(self, key: tuple, load_rows, fetch: int = 0) -> list[dict]:
+        """Merged/presented events for a query shape, cached by DB version.
+
+        A snapshot fetched with a larger row limit satisfies smaller
+        requests for the same shape, so the globe's 1500-row snapshot also
+        serves the feed.  Returns shallow copies so callers may annotate
+        top-level fields (heat, related) without polluting the cache.
+        """
+        cache_key = (self._db_version(), key)
+        now = time.monotonic()
+        hit = self._snapshot_cache.get(cache_key)
+        if hit and now - hit[0] < 60 and hit[1] >= fetch:
+            return [dict(e) for e in hit[2]]
+        merged = merge_presented([self._raw(r) for r in load_rows()])
+        # Drop stale-version entries, then cap memory: at most 4 snapshots
+        # and ~2500 presented events total.
+        self._snapshot_cache = {k: v for k, v in self._snapshot_cache.items()
+                                if k[0] == cache_key[0] and now - v[0] < 60}
+        self._snapshot_cache[cache_key] = (now, fetch, merged)
+        while len(self._snapshot_cache) > 4 or \
+                sum(len(v[2]) for v in self._snapshot_cache.values()) > 2500:
+            oldest = min(self._snapshot_cache, key=lambda k: self._snapshot_cache[k][0])
+            if oldest == cache_key:
+                break
+            del self._snapshot_cache[oldest]
+        return [dict(e) for e in merged]
 
     def upsert_event(self, ev: dict) -> bool:
         """Insert or merge into an existing cluster. Returns True if new."""
@@ -114,7 +171,7 @@ class Store:
                  ev.get("why_it_matters", ""), ev.get("watch_next", ""),
                  json.dumps([{"at": ts, "note": "First picked up from news reporting" if ev["source"] == "GDELT" else f"First recorded by {ev['source']}"}]),
                  1 if ev.get("is_demo") else 0))
-            self.conn.commit(); return True
+            self.conn.commit(); self._invalidate_cache(); return True
         sources = json.loads(row["sources_json"])
         if not any(s["url"] == src["url"] and src["url"] for s in sources):
             sources.append(src)
@@ -142,7 +199,7 @@ class Store:
              json.dumps(sources[-20:]), json.dumps(sectors), json.dumps(timeline[-30:]),
              ev.get("why_it_matters", "") or row["why_it_matters"],
              ev.get("watch_next", "") or row["watch_next"], key))
-        self.conn.commit(); return False
+        self.conn.commit(); self._invalidate_cache(); return False
 
     def query_events(self, *, q="", category="", country="", min_impact=0.0,
                      min_severity=0.0, hours=168, limit=50, offset=0, sort="rank",
@@ -156,10 +213,12 @@ class Store:
         # Fetch extra rows: duplicates merge at read time and search matches
         # the plain-English headline, which old coded titles do not contain.
         fetch = min(max(limit + offset, 50) * 8, 1200)
-        rows = self.conn.execute(
-            f"SELECT * FROM events WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?",
-            (*args, fetch)).fetchall()
-        events = merge_presented([self._raw(r) for r in rows])
+        events = self._merged_snapshot(
+            ("events", int(hours), category, float(min_impact),
+             float(min_severity), order),
+            lambda: self.conn.execute(
+                f"SELECT * FROM events WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?",
+                (*args, fetch)).fetchall(), fetch=fetch)
         if q:
             needle = q.lower()
             events = [e for e in events if needle in " ".join([
@@ -192,11 +251,12 @@ class Store:
         r = self.conn.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
         if not r: return None
         raw = self._raw(r)
-        siblings = [self._raw(x) for x in self.conn.execute(
-            "SELECT * FROM events WHERE occurred_at >= datetime(?, '-3 days') "
-            "AND occurred_at <= datetime(?, '+3 days') ORDER BY rank_score DESC LIMIT 500",
-            (r["occurred_at"], r["occurred_at"]))]
-        merged = merge_presented(siblings)
+        merged = self._merged_snapshot(
+            ("detail", eid, r["occurred_at"]),
+            lambda: self.conn.execute(
+                "SELECT * FROM events WHERE occurred_at >= datetime(?, '-3 days') "
+                "AND occurred_at <= datetime(?, '+3 days') ORDER BY rank_score DESC LIMIT 500",
+                (r["occurred_at"], r["occurred_at"])).fetchall())
         raw_urls = {s.get("url") for s in raw.get("sources", []) if s.get("url")}
         ev = next((e for e in merged if e["id"] == eid or
                    raw_urls & {s.get("url") for s in e["sources"]}), None)
@@ -208,19 +268,119 @@ class Store:
         return ev
 
     def map_points(self, hours=168, min_impact=0.0) -> list[dict]:
-        rows = self.conn.execute(
-            """SELECT * FROM events WHERE latitude IS NOT NULL AND longitude IS NOT NULL
-               AND occurred_at >= datetime('now', ?) AND nigeria_impact>=?
-               ORDER BY rank_score DESC LIMIT 1000""", (f"-{int(hours)} hours", min_impact)).fetchall()
+        """Worldwide globe points under the same editorial gates as briefing.
+
+        Only main-briefing and World Watch stories may plot.  There is no
+        severity/mentions bypass: that bypass let truncated headlines and
+        gossip onto the globe.  Uncertain locations are omitted rather than
+        plotted at false coordinates.  Selection is continent-balanced with
+        a Nigeria sub-cap so home volume cannot swamp the world.
+        """
+        merged = self._merged_snapshot(
+            ("events", int(hours), "", float(min_impact), 0.0, "rank_score DESC"),
+            lambda: self.conn.execute(
+                """SELECT * FROM events
+                   WHERE occurred_at >= datetime('now', ?) AND nigeria_impact>=?
+                   ORDER BY rank_score DESC LIMIT 1500""",
+                (f"-{int(hours)} hours", min_impact)).fetchall(), fetch=1500)
+        eligible = []
+        for e in merged:
+            if e.get("latitude") is None or e.get("longitude") is None:
+                continue
+            if e.get("location_precision") == "unknown" or e.get("location_uncertain"):
+                continue
+            if str(e.get("location_label", "")).lower().startswith("location unclear"):
+                continue
+            scope = e.get("briefing_scope")
+            if scope not in {"main", "world"}:
+                continue
+            # Heat blends seriousness, Nigeria consequence and corroboration.
+            heat = round(min(10.0,
+                             float(e.get("severity") or 0) * 0.60
+                             + float(e.get("nigeria_impact") or 0) * 0.30
+                             + min(int(e.get("publisher_count") or 1), 4) * 0.25), 2)
+            e["heat"] = heat
+            e["map_scope"] = "demo" if e.get("is_demo") else ("nigeria" if scope == "main" else "world")
+            eligible.append(e)
+
+        # Deduplicate by story identity and by normalised headline, keeping
+        # the hottest version and combining publisher corroboration.
+        deduped: dict[str, dict] = {}
+        for e in sorted(eligible, key=lambda x: (float(x.get("heat") or 0),
+                                                 float(x.get("rank_score") or 0)), reverse=True):
+            headline_key = " ".join(re.findall(r"[a-z0-9]+", str(e.get("headline", "")).lower()))
+            keys = [story_identity(e), f"headline:{headline_key}"]
+            existing = next((deduped[k] for k in keys if k in deduped), None)
+            if existing is None:
+                for k in keys:
+                    deduped[k] = e
+            else:
+                names = list(existing.get("publisher_names") or [])
+                for name in e.get("publisher_names") or []:
+                    if name not in names:
+                        names.append(name)
+                existing["publisher_names"] = names
+                existing["publisher_count"] = len(names)
+                existing["mentions"] = int(existing.get("mentions") or 0) + int(e.get("mentions") or 0)
+        unique = []
+        seen_ids = set()
+        for e in deduped.values():
+            if id(e) not in seen_ids:
+                unique.append(e); seen_ids.add(id(e))
+        unique.sort(key=lambda e: (float(e.get("heat") or 0),
+                                   float(e.get("rank_score") or 0)), reverse=True)
+
+        # Continent-balanced selection: highest heat per continent first,
+        # Nigeria capped as a sub-quota of Africa, readable total.
+        total_cap = 54
+        nigeria_cap = 16
+        continent_caps = {"Africa": 22, "Europe": 8, "Asia": 10,
+                          "North America": 8, "South America": 6,
+                          "Oceania": 4, "Antarctica": 1, "World": 0}
+        selected: list[dict] = []
+        selected_ids: set[int] = set()
+        continent_counts: dict[str, int] = {}
+        nigeria_count = 0
+
+        def try_add(e: dict, *, respect_continent_cap: bool) -> bool:
+            nonlocal nigeria_count
+            if id(e) in selected_ids or len(selected) >= total_cap:
+                return False
+            continent = str(e.get("continent") or "World")
+            if continent == "World":
+                return False
+            if respect_continent_cap and continent_counts.get(continent, 0) >= continent_caps.get(continent, 4):
+                return False
+            is_nigeria = str(e.get("country_label") or e.get("country") or "") == "Nigeria"
+            if is_nigeria and nigeria_count >= nigeria_cap:
+                return False
+            selected.append(e); selected_ids.add(id(e))
+            continent_counts[continent] = continent_counts.get(continent, 0) + 1
+            if is_nigeria:
+                nigeria_count += 1
+            return True
+
+        for continent in continent_caps:
+            for e in unique:
+                if str(e.get("continent") or "World") == continent:
+                    try_add(e, respect_continent_cap=True)
+        # Fill remaining room by heat; continent quotas are soft in the fill
+        # pass, but the Nigeria cap and total cap are hard.
+        for e in unique:
+            try_add(e, respect_continent_cap=False)
+        selected.sort(key=lambda e: (float(e.get("heat") or 0),
+                                     float(e.get("rank_score") or 0)), reverse=True)
+
         points = []
-        merged = [e for e in merge_presented([self._raw(r) for r in rows])
-                  if e.get("briefing_scope") == "main"]
-        merged.sort(key=lambda e: float(e.get("rank_score") or 0), reverse=True)
-        for e in merged[:500]:
+        for e in selected:
             points.append({k: e.get(k) for k in (
-                "id", "headline", "title", "category", "category_label", "country_label",
-                "location_label", "latitude", "longitude", "severity", "severity_label",
-                "nigeria_impact", "impact_label", "occurred_at", "status_label", "publisher_names", "publisher_count", "briefing_scope")})
+                "id", "headline", "title", "plain_summary", "summary", "why_nigeria",
+                "category", "category_label", "country", "country_label",
+                "location_label", "continent", "location_precision",
+                "latitude", "longitude", "severity", "severity_label",
+                "nigeria_impact", "impact_label", "heat", "map_scope",
+                "occurred_at", "first_seen_at", "status_label", "publisher_names",
+                "publisher_count", "briefing_scope", "mentions")})
         return points
 
     def impact_summary(self, hours=168) -> dict:
@@ -247,7 +407,7 @@ class Store:
         self.conn.execute(
             "INSERT INTO ingestion_runs (source,started_at,finished_at,status,fetched,stored,error) VALUES (?,?,?,?,?,?,?)",
             (source, started or now_iso(), now_iso(), status, fetched, stored, error[:500]))
-        self.conn.commit()
+        self.conn.commit(); self._invalidate_cache()
 
     def data_health(self) -> dict:
         total = self.conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"]

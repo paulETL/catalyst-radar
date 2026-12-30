@@ -3,83 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Catalyst Radar — The Nigeria briefing</title>
-<meta name="description" content="What is happening, why it matters to Nigeria, who is reporting it, and what to watch next.">
+<title>Catalyst Radar — Worldwide event intelligence, through a Nigerian lens</title>
+<meta name="description" content="A live globe of world developments, ranked by what they mean for Nigeria: what happened, why it matters, who is reporting it, and what to watch next.">
+<meta name="theme-color" content="#04070d">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <a class="skip-link" href="#app">Skip to briefing</a>
-<div class="topline">
-  <span id="today-line">Lagos briefing</span>
-  <span class="topline-note">Nigerian and global reporting · Updated through the day · Publisher strength on every story</span>
-</div>
-<header class="masthead">
-  <div class="masthead-inner">
-    <div class="brand-block">
-      <a class="brand" href="#/" aria-label="Catalyst Radar home">Catalyst Radar</a>
-      <p class="strap">What happened. Why Nigeria should care. Who is reporting it.</p>
-    </div>
-    <nav class="main-nav" aria-label="Main">
-      <a href="#/" data-nav="feed">Briefing</a>
-      <a href="#/impact" data-nav="impact">Nigeria exposure</a>
-      <a href="#/map" data-nav="map">Map</a>
-      <a href="#/watchlists" data-nav="watchlists">Watchlists</a>
-      <a href="#/methodology" data-nav="methodology">How we judge</a>
-      <a href="#/health" data-nav="health">Data health</a>
-    </nav>
+<header class="site-header">
+  <a class="brand" href="#/" aria-label="Catalyst Radar home">
+    <span class="brand-mark" aria-hidden="true"><span></span></span>
+    <span class="brand-text">CATALYST<em>RADAR</em></span>
+  </a>
+  <p class="header-brief">Worldwide signals · Nigerian consequence</p>
+  <nav class="main-nav" aria-label="Main">
+    <a href="#/" data-nav="feed">Globe</a>
+    <a href="#/impact" data-nav="impact">Nigeria exposure</a>
+    <a href="#/map" data-nav="map">World map</a>
+    <a href="#/watchlists" data-nav="watchlists">Watchlists</a>
+    <a href="#/methodology" data-nav="methodology">How we judge</a>
+    <a href="#/health" data-nav="health">Data health</a>
+  </nav>
+  <div class="header-status" role="status" aria-live="polite">
+    <span class="pulse-dot" aria-hidden="true"></span>
+    <span id="status-line">Opening the radar…</span>
   </div>
 </header>
-<div class="live-strip" role="status" aria-live="polite">
-  <span class="live-label">Latest check</span>
-  <span id="status-line">Opening the briefing…</span>
-</div>
-<section class="search-desk" aria-label="Search and filter the briefing">
-  <form id="search-form">
-    <div class="field field-search">
-      <label for="search-input">Search the briefing</label>
-      <input id="search-input" type="search" placeholder="Try oil, naira, flood, Kaduna, shipping…" autocomplete="off">
-    </div>
-    <div class="field">
-      <label for="category-filter">Subject</label>
-      <select id="category-filter">
-        <option value="">All subjects</option>
-        <option value="energy">Energy and fuel</option>
-        <option value="economy">Money and economy</option>
-        <option value="conflict">Security</option>
-        <option value="disaster">Disaster and weather</option>
-        <option value="health">Health</option>
-        <option value="politics">Politics and government</option>
-        <option value="transport">Transport and trade routes</option>
-        <option value="food">Food and farming</option>
-        <option value="technology">Technology</option>
-        <option value="world">World</option>
-      </select>
-    </div>
-    <div class="field">
-      <label for="hours-filter">Time covered</label>
-      <select id="hours-filter">
-        <option value="24">Past 24 hours</option>
-        <option value="168" selected>Past 7 days</option>
-        <option value="720">Past 30 days</option>
-      </select>
-    </div>
-    <button class="button-primary" type="submit">Search</button>
-    <button class="button-quiet" type="button" id="clear-search">Clear</button>
-  </form>
-</section>
 <main id="app" tabindex="-1"></main>
 <footer class="site-footer">
   <div>
     <p class="footer-brand">Catalyst Radar</p>
-    <p>An independent briefing built from free public reporting and official monitoring feeds. Scores help you decide what to read first; they are not predictions.</p>
+    <p>Worldwide reporting and official monitoring feeds, ranked by consequence for Nigeria. Scores help you decide what to read first; they are not predictions.</p>
   </div>
   <div>
     <p><a href="#/methodology">How we judge importance and confidence</a></p>
     <p><a href="#/health">Check whether the data is fresh</a></p>
-    <p class="footer-small">World Watch is separate: notable abroad, but no direct Nigeria consequence established.</p>
+    <p class="footer-small">Globe boundaries: Natural Earth. Event heat blends seriousness, Nigeria consequence and corroboration.</p>
   </div>
 </footer>
 <script src="config.js"></script>
+<script src="world-data.js"></script>
+<script src="globe.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

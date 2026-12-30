@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlparse
 from .editorial import (calibrate_scores, editorial_scope, is_truncated_headline,
                         repair_headline, specific_unknowns, specific_watch, specific_why)
 from .scoring import affected_sectors, categorize
+from .geography import locate_event
 
 # GDELT uses FIPS-style codes (NI = Nigeria, LY = Libya); other feeds may use
 # ISO codes or names.  Cover the countries most likely to matter to this
@@ -378,18 +379,39 @@ def present_event(event: dict) -> dict:
     # Some foreign articles were geocoded only to "Nigeria" with no Nigerian
     # place or subject in the headline. Do not present that as close to home.
     nigeria_terms = ("nigeria", "nigerian", "lagos", "abuja", "kaduna", "kano",
-                     "ibadan", "enugu", "port harcourt", "naira", "boko haram")
-    publisher0 = presented_sources[0]["publisher"] if presented_sources else ""
-    nigerian_publishers = {"Premium Times", "Punch", "Vanguard", "ThisDay", "TheCable",
-                           "Daily Post", "Sahara Reporters", "Channels TV",
-                           "BusinessDay", "Nairametrics", "Guardian Nigeria"}
-    if (location == "Nigeria" and publisher0 not in nigerian_publishers
-            and not any(t in headline.lower() for t in nigeria_terms)):
+                     "ibadan", "enugu", "port harcourt", "naira", "boko haram",
+                     "lokoja", "benue", "borno", "maiduguri", "jos", "owerri",
+                     "sokoto", "nasarawa", "jigawa", "edo", "ondo", "osun",
+                     "cbn", "inec", "nnpc", "aedc", "dangote", "endsars",
+                     "federal government", "national assembly", "supreme court")
+    evidence_text = f"{headline} {e.get('summary', '')}".lower()
+    if (location == "Nigeria" and not e.get("is_demo")
+            and not any(t in evidence_text for t in nigeria_terms)):
+        # A generic Nigeria label with no Nigerian subject/place in the story
+        # is a publisher/feed default, not evidence.  locate_event may still
+        # find explicit foreign geography in the headline (e.g. Cuba); if it
+        # cannot, the story stays unlocated and off the globe.
         e["nigeria_impact"] = min(float(e.get("nigeria_impact") or 0), 4.5)
         e["rank_score"] = min(float(e.get("rank_score") or 0), 3.5)
+        e["location_uncertain"] = True
+    geo = locate_event(headline=headline, summary=e.get("summary", ""), country=country,
+                       location=location, latitude=e.get("latitude"), longitude=e.get("longitude"))
+    if e.get("location_uncertain") and geo["country"] in {"", "Nigeria"}:
+        geo = {**geo, "latitude": None, "longitude": None, "country": "", "continent": "World",
+               "location_precision": "unknown"}
         location = "Location unclear"
         country = ""
-        e["location_uncertain"] = True
+    elif geo["country"] and geo["country"] != country:
+        # Explicit foreign geography beats the stored/publisher country in
+        # labels as well as coordinates.
+        country = geo["country"]
+        location = geo["country"]
+        e["location_uncertain"] = False
+    e["latitude"], e["longitude"] = geo["latitude"], geo["longitude"]
+    e["continent"] = geo["continent"]
+    e["location_precision"] = geo["location_precision"]
+    if geo["country"] and not country:
+        country = geo["country"]
     publisher_names = _publisher_names(presented_sources)
     publisher_count = len(publisher_names)
     # Corroboration is independent publishers, not coded mentions of one article.
@@ -449,7 +471,8 @@ def present_event(event: dict) -> dict:
         headline=headline, summary=what, category=e.get("category", "world"),
         country=country, location=location, publisher=publisher,
         source=str(e.get("source", "")), severity=float(e.get("severity") or 0),
-        nigeria_impact=float(e.get("nigeria_impact") or 0), is_demo=bool(e.get("is_demo")))
+        nigeria_impact=float(e.get("nigeria_impact") or 0), is_demo=bool(e.get("is_demo")),
+        mentions=int(e.get("mentions") or 1))
     if scope == "main":
         why = editorial_why
     elif scope == "world" and scope_reason.startswith("global"):
@@ -564,75 +587,153 @@ def _parse_dt(value: str):
 _SIM_STOP = {"the","a","an","in","on","of","to","and","for","with","at","by","from",
              "after","over","as","is","are","was","were","says","say","said",
              "reported","reports","report","nigeria","nigerian","new","latest"}
+_SIM_GENERIC = {"nigeria","lagos","abuja","crash","deaths","attack","election",
+                "government","police","court","budget","fever","outage","inec",
+                "pvc","governor","signs","billion","appeal","presidential",
+                "collection","deadline","extends","2027","concert","fatal"}
+_SIM_STATES = {"benue","nasarawa","kebbi","kaduna","kano","lagos","abuja","plateau",
+               "bauchi","borno","katsina","sokoto","jigawa","zamfara","taraba"}
+_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9]{2,}\b|\b[A-Z]{2,}\b")
+_MAGNITUDE_RE = re.compile(r"magnitude\s+(\d+(?:\.\d+)?)")
 
 def _story_tokens(event: dict) -> set[str]:
     text = f"{event.get('headline') or event.get('title','')} {event.get('location_label') or event.get('region','')}"
     return {t for t in re.findall(r"[a-z0-9]+", text.lower())
             if t not in _SIM_STOP and len(t) > 2}
 
-def _same_story(a: dict, b: dict) -> bool:
+def _story_features(event: dict) -> dict:
+    """Everything _same_story needs, computed once per event.
+
+    The pair loop previously recomputed identity (URL parsing), tokens,
+    entities and country for every one of O(n^2) pairs.
+    """
+    headline = str(event.get("headline") or event.get("title", ""))
+    location = str(event.get("location_label") or event.get("region", ""))
+    tokens = _story_tokens(event)
+    entity_text = f"{headline} {event.get('plain_summary') or event.get('summary','')}"
+    entities = {w.lower() for w in _ENTITY_RE.findall(entity_text)
+                if w.lower() not in _SIM_GENERIC}
+    magnitude = _MAGNITUDE_RE.search(headline.lower())
+    return {
+        "identity": story_identity(event),
+        "tokens": tokens,
+        "numbers": {t for t in tokens if any(c.isdigit() for c in t)},
+        "states": tokens & _SIM_STATES,
+        "entities": entities,
+        "country": country_name(event.get("country_label") or event.get("country", "")),
+        "headline_lower": headline.lower(),
+        "text_lower": f"{headline} {location}".lower(),
+        "occurred": _parse_dt(event.get("occurred_at", "")),
+        "magnitude": magnitude.group(1) if magnitude else None,
+    }
+
+def _same_story(a: dict, b: dict, fa: dict | None = None, fb: dict | None = None) -> bool:
     """Cross-publisher corroboration match.
 
     Same article always matches.  Different publishers match when headlines
     share a strong token core (including numbers/places) within 72 hours.
     Distinct earthquakes with different magnitudes never merge.
     """
-    if story_identity(a) == story_identity(b):
+    fa = fa or _story_features(a)
+    fb = fb or _story_features(b)
+    if fa["identity"] == fb["identity"]:
         return True
-    da, db = _parse_dt(a.get("occurred_at", "")), _parse_dt(b.get("occurred_at", ""))
+    # Different explicit countries are different stories, however similar the
+    # violence vocabulary.  The narrow exception is a shared border place
+    # (e.g. Lake Chad reported from Nigeria and Cameroon).
+    country_a, country_b = fa["country"], fb["country"]
+    if country_a and country_b and country_a != country_b:
+        shared_border_place = any(place in fa["text_lower"] and place in fb["text_lower"]
+                                  for place in ("lake chad", "border", "frontier"))
+        west_africa = {"Nigeria", "Cameroon", "Chad", "Niger", "Benin"}
+        if not (shared_border_place and country_a in west_africa and country_b in west_africa):
+            return False
+    da, db = fa["occurred"], fb["occurred"]
     if da and db and abs((da - db).total_seconds()) > 72 * 3600:
         return False
-    ha = (a.get("headline") or a.get("title", "")).lower()
-    hb = (b.get("headline") or b.get("title", "")).lower()
+    ha, hb = fa["headline_lower"], fb["headline_lower"]
     if "earthquake" in ha and "earthquake" in hb:
-        ma = re.search(r"magnitude\s+(\d+(?:\.\d+)?)", ha)
-        mb = re.search(r"magnitude\s+(\d+(?:\.\d+)?)", hb)
-        if ma and mb and ma.group(1) != mb.group(1):
+        if fa["magnitude"] and fb["magnitude"] and fa["magnitude"] != fb["magnitude"]:
             return False
-    ta, tb = _story_tokens(a), _story_tokens(b)
+    ta, tb = fa["tokens"], fb["tokens"]
     if not ta or not tb:
         return False
     shared = ta & tb
+    if len(shared) < 2:
+        # Every corroboration rule below needs at least two shared tokens,
+        # except entity+violence, which still needs a shared violence token
+        # plus a shared entity; entity blocking supplies those pairs and
+        # they are checked here.
+        violence = {"attack","killing","killed","ambush","massacre"}
+        shared_entities = fa["entities"] & fb["entities"]
+        return bool(shared_entities - {"nigeria","kaduna","lagos","abuja"}
+                    and (ta & violence) and (tb & violence))
     jaccard = len(shared) / len(ta | tb)
     containment = len(shared) / min(len(ta), len(tb))
-    numbers_a = {t for t in ta if any(c.isdigit() for c in t)}
-    numbers_b = {t for t in tb if any(c.isdigit() for c in t)}
-    if numbers_a and numbers_b and not (numbers_a & numbers_b) and jaccard < 0.65:
-        return False
+    numbers_a, numbers_b = fa["numbers"], fb["numbers"]
     # Named-entity corroboration: XEJet+Owerri, Seyi+Vibez+concert.
     # Institutions/topics alone (INEC, budget, election) never merge stories,
     # and different headline numbers or different Nigerian states block it.
     if numbers_a and numbers_b and not (numbers_a & numbers_b):
         return False
-    states = {"benue","nasarawa","kebbi","kaduna","kano","lagos","abuja","plateau",
-              "bauchi","borno","katsina","sokoto","jigawa","zamfara","taraba"}
-    states_a, states_b = ta & states, tb & states
+    states_a, states_b = fa["states"], fb["states"]
     if states_a and states_b and not (states_a & states_b):
         return False
-    generic = {"nigeria","lagos","abuja","crash","deaths","attack","election",
-               "government","police","court","budget","fever","outage","inec",
-               "pvc","governor","signs","billion","appeal","presidential",
-               "collection","deadline","extends","2027","concert","fatal"}
-    def entities(event):
-        text = f"{event.get('headline') or event.get('title','')} {event.get('plain_summary') or event.get('summary','')}"
-        words = re.findall(r"\b[A-Z][A-Za-z0-9]{2,}\b|\b[A-Z]{2,}\b", text)
-        return {w.lower() for w in words if w.lower() not in generic}
-    shared_entities = entities(a) & entities(b)
-    distinctive = {t for t in shared if t not in generic and len(t) >= 4}
+    shared_entities = fa["entities"] & fb["entities"]
+    distinctive = {t for t in shared if t not in _SIM_GENERIC and len(t) >= 4}
     if len(shared_entities) >= 2 and len(shared) >= 3:
         return True
     # Same place + same event type within 72h (Owerri crash reports).
     place_tokens = {"owerri","lagos","abuja","kaduna","benue","jos","kano"}
-    if (ta & tb & place_tokens) and (ta & tb & {"crash","attack","ambush","stampede"}):
+    if (shared & place_tokens) and (shared & {"crash","attack","ambush","stampede"}):
         return True
     violence = {"attack","killing","killed","ambush","massacre"}
     if shared_entities - {"nigeria","kaduna","lagos","abuja"} and (ta & violence) and (tb & violence):
         return True
     if len(distinctive) >= 3 and len(shared) >= 4:
         return True
-    if len(shared) >= 4 and jaccard >= 0.35 and not (numbers_a and numbers_b and not (numbers_a & numbers_b)):
+    if len(shared) >= 4 and jaccard >= 0.35:
         return True
     return (len(shared) >= 3 and jaccard >= 0.42) or (len(shared) >= 4 and containment >= 0.68)
+
+
+def _candidate_pairs(features: list[dict]) -> set[tuple[int, int]]:
+    """Blocking: only pairs that could possibly be the same story.
+
+    A true match needs the same article identity, or >=2 shared headline
+    tokens, or a shared named entity with violence vocabulary.  Indexing
+    tokens/entities/identity turns O(n^2) comparisons into near-linear
+    candidate generation.  Very common tokens (in >60 events) are skipped
+    as blockers: corroboration always shares a rarer place/name/number
+    token or entity as well.
+    """
+    pairs: set[tuple[int, int]] = set()
+    by_identity: dict[str, list[int]] = {}
+    for i, f in enumerate(features):
+        by_identity.setdefault(f["identity"], []).append(i)
+    for group in by_identity.values():
+        for x in range(len(group)):
+            for y in range(x + 1, len(group)):
+                pairs.add((group[x], group[y]))
+    for key in ("tokens", "entities"):
+        postings: dict[str, list[int]] = {}
+        for i, f in enumerate(features):
+            for token in f[key]:
+                postings.setdefault(token, []).append(i)
+        shared_counts: dict[tuple[int, int], int] = {}
+        for group in postings.values():
+            if len(group) > 60:
+                continue
+            for x in range(len(group)):
+                for y in range(x + 1, len(group)):
+                    pair = (group[x], group[y])
+                    shared_counts[pair] = shared_counts.get(pair, 0) + 1
+        if key == "tokens":
+            pairs.update(pair for pair, count in shared_counts.items() if count >= 2)
+        else:
+            # One shared entity can matter (entity + violence rule).
+            pairs.update(shared_counts)
+    return pairs
 
 
 def merge_presented(events: list[dict]) -> list[dict]:
@@ -642,6 +743,7 @@ def merge_presented(events: list[dict]) -> list[dict]:
     become one event with combined publisher names, sources and timeline.
     """
     presented = [present_event(raw) for raw in events]
+    features = [_story_features(e) for e in presented]
     parent = list(range(len(presented)))
     def find(x):
         while parent[x] != x:
@@ -650,10 +752,9 @@ def merge_presented(events: list[dict]) -> list[dict]:
     def union(x, y):
         rx, ry = find(x), find(y)
         if rx != ry: parent[ry] = rx
-    for i in range(len(presented)):
-        for j in range(i + 1, len(presented)):
-            if _same_story(presented[i], presented[j]):
-                union(i, j)
+    for i, j in _candidate_pairs(features):
+        if _same_story(presented[i], presented[j], features[i], features[j]):
+            union(i, j)
     groups: dict[int, list[dict]] = {}
     order: list[int] = []
     for i, event in enumerate(presented):
@@ -665,6 +766,10 @@ def merge_presented(events: list[dict]) -> list[dict]:
     out = []
     for root in order:
         group = groups[root]
+        if len(group) == 1:
+            # Already fully presented; re-presenting singletons doubled cost.
+            out.append(group[0])
+            continue
         # Base: main scope first, then strongest rank, then richest summary.
         group.sort(key=lambda e: (e.get("briefing_scope") == "main",
                                   float(e.get("rank_score") or 0),
@@ -706,4 +811,3 @@ def merge_presented(events: list[dict]) -> list[dict]:
         refreshed["mentions"] = cur["mentions"]
         out.append(refreshed)
     return out
-
