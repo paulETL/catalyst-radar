@@ -41,9 +41,14 @@ def feed(q: str = "", category: str = "", country: str = "",
                                 scope="all" if searching else "main")
     world_watch = [] if searching else store.query_events(
         hours=hours, limit=12, sort=sort, scope="world")
-    return {"count": len(events), "events": events,
+    return {"count": len(events), "events": events, "freshness": store.freshness(),
             "world_watch": world_watch, "world_watch_count": len(world_watch),
             "briefing_scope": "search" if searching else "main"}
+
+@app.get("/api/recent")
+def recent(hours: int = Query(6, ge=1, le=72),
+           limit: int = Query(60, ge=1, le=200), offset: int = Query(0, ge=0)):
+    return store.recent_events(hours=hours, limit=limit, offset=offset)
 
 @app.get("/api/search")
 def search(q: str = Query(min_length=1), hours: int = Query(24 * 30, ge=1, le=24 * 90),
@@ -69,7 +74,7 @@ def map_data(hours: int = Query(168, ge=1, le=24 * 30), min_impact: float = 0):
     for point in points:
         name = point.get("continent") or "World"
         continents[name] = continents.get(name, 0) + 1
-    return {"count": len(points), "points": points, "continents": continents,
+    return {"count": len(points), "points": points, "continents": continents, "freshness": store.freshness(),
             "coverage": "worldwide: Nigeria briefing, World Watch and major global developments"}
 
 @app.get("/api/data-health")
@@ -146,7 +151,7 @@ class ContactIn(BaseModel):
 INTENT_EVENT_TYPES = {"see_more", "show_less", "signal_select", "signal_open"}
 INTENT_SECTIONS = {"", "hottest_signals", "map_continent", "more_developments",
                    "world_watch", "briefing", "selected_signal", "impact",
-                   "related", "watchlist"}
+                   "related", "watchlist", "recent"}
 INTENT_CONTINENTS = {"", "Africa", "Asia", "Europe", "North America",
                      "South America", "Oceania", "Antarctica", "World"}
 INTENT_CATEGORIES = {"", "energy", "economy", "conflict", "disaster", "health",

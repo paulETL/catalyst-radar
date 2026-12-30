@@ -106,7 +106,8 @@ cd backend && ../.venv/bin/python -m app.parquet_export
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness + event count |
-| `GET /api/feed?q=&category=&country=&min_impact=&hours=&sort=` | Ranked feed / filters |
+| `GET /api/feed?q=&category=&country=&min_impact=&hours=&sort=` | Ranked feed / filters, with freshness |
+| `GET /api/recent?hours=6&limit=` | Latest worldwide (main + World Watch), newest published/updated first, with freshness |
 | `GET /api/search?q=` | Keyword search |
 | `GET /api/events/{id}` | Event detail + related |
 | `GET /api/nigeria-impact` | Sector status + top impact events |

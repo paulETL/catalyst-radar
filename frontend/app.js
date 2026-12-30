@@ -21,6 +21,24 @@ function fullDate(iso) {
   return new Intl.DateTimeFormat("en-NG", {day:"numeric", month:"long", year:"numeric",
     hour:"numeric", minute:"2-digit", timeZone:"Africa/Lagos"}).format(d) + " WAT";
 }
+function watTime(iso) {
+  const d = new Date(iso); if (Number.isNaN(d)) return "";
+  return new Intl.DateTimeFormat("en-NG", {hour:"2-digit", minute:"2-digit", hour12:false, timeZone:"Africa/Lagos"}).format(d) + " WAT";
+}
+function freshnessText(f) {
+  if (!f || !f.last_ingestion_at) return "Update time unknown";
+  const mins = f.minutes_ago == null ? Math.max(0, Math.round((Date.now()-new Date(f.last_ingestion_at))/60000)) : f.minutes_ago;
+  const when = mins < 2 ? "just now" : mins < 60 ? `${mins} min ago` : ago(f.last_ingestion_at);
+  return f.status === "delayed" ? `Delayed · last updated ${watTime(f.last_ingestion_at)} (${when})`
+    : `Live · updated ${watTime(f.last_ingestion_at)} (${when})`;
+}
+function showFreshness(f) {
+  const el = document.getElementById("freshness-line");
+  if (el && f) { el.textContent = freshnessText(f); el.classList.toggle("delayed", f.status === "delayed"); }
+}
+async function refreshFreshness() {
+  try { const d = await api("/api/data-health"); showFreshness(d.freshness); } catch (e) {}
+}
 function scoreLabel(v) {
   if (v >= 8.5) return "very high"; if (v >= 7) return "high";
   if (v >= 5) return "moderate"; if (v >= 3) return "low"; return "very low";
@@ -55,6 +73,8 @@ function normalise(e) {
     publisherNames: e.publisher_names || [],
     publisherCount: e.publisher_count || (e.publisher_names || []).length || 1,
     scope: e.briefing_scope || "main",
+    timestampAt: e.timestamp_at || e.latest_at || e.published_at || e.updated_at || e.occurred_at,
+    timestampLabel: e.timestamp_label || (e.updated_at && e.updated_at > (e.published_at || "") ? "Updated" : e.published_at ? "Published" : "Recorded"),
     impactLabel: e.impact_label || scoreLabel(Number(e.nigeria_impact || 0)),
     severityLabel: e.severity_label || scoreLabel(Number(e.severity || 0)),
     confidenceText: e.confidence_label_plain || confidenceLabel(Number(e.confidence || 0)),
@@ -278,7 +298,7 @@ function assessment(e, compact = false) {
   </dl>`;
 }
 function metaLine(e) {
-  return `<p class="story-meta"><span class="subject">${esc(e.categoryLabel)}</span> · ${esc(e.location)} · ${ago(e.occurred_at)} · ${esc(e.publisher)}</p>`;
+  return `<p class="story-meta"><span class="subject">${esc(e.categoryLabel)}</span> · ${esc(e.location)} · ${esc(e.timestampLabel)} ${ago(e.timestampAt)} · ${esc(e.publisher)}</p>`;
 }
 function reportingLine(e) {
   const names = e.publisherNames.length ? e.publisherNames.join(", ") : e.publisher;
@@ -414,7 +434,7 @@ function selectedPanel(e){
   return `<div class="selected-signal" data-intent-section="selected_signal" data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     <p class="kicker">${esc(heatBand(e))} · ${esc(e.continent)}</p>
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
-    <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${ago(e.occurred_at)} · ${esc(e.publisher)}</p>
+    <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${esc(e.timestampLabel)} ${ago(e.timestampAt)} · ${esc(e.publisher)}</p>
     ${imageFigure(e, "signal")}
     <p class="card-preview">${esc(previewText(e.summary))}</p>
     ${cardBrief(e, "selected_signal")}
@@ -429,7 +449,7 @@ function signalListItem(e, i) {
     <span><strong>${esc(e.headline)}</strong><small>${esc(e.location)} · ${esc(e.continent)} · Heat ${e.heat.toFixed(1)}/10</small></span>
   </button></li>`;
 }
-function globeHero(points, continents, heading = "The world, live. Nigeria in focus.") {
+function globeHero(points, continents, heading = "The world, live. Nigeria in focus.", freshness = null) {
   const counts = Object.entries(continents || {}).sort((a,b)=>b[1]-a[1]);
   const top = [...points].sort((a,b)=>b.heat-a.heat);
   return `<section class="globe-hero" aria-label="Worldwide event globe">
@@ -440,6 +460,7 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
       <h1>${esc(heading)}</h1>
       <p class="globe-dek">Every glow is a grouped development. Heat blends how serious it is, how much it could matter to Nigeria, and how strongly it is reported.</p>
       <div class="globe-stats" aria-label="Globe coverage">
+        <a class="recent-chip" href="#/recent" data-recent-chip><span class="recent-dot" aria-hidden="true"></span><b>Recent</b>${freshness ? ` · ${freshness.recent_count} in last ${freshness.recent_window_hours}h · ${esc(freshnessText(freshness))}` : " · latest worldwide"}</a>
         <span><b>${points.length}</b> mapped signals</span>
         <span><b>${counts.length}</b> regions</span>
         <span><b>${points.filter(e=>e.briefing_scope==="main").length}</b> Nigeria briefing</span>
@@ -586,11 +607,12 @@ async function viewFeed() {
     const points = (mapData.points || []).map(normalise);
     const filtered = q || cat;
     const briefingCount = filtered ? events.length : Math.min(events.length, 10);
+    showFreshness(data.freshness || mapData.freshness);
     statusLine.textContent = points.length
       ? `${points.length} mapped signals worldwide · Top ${briefingCount} Nigeria briefing from ${events.length} tracked main stories.`
       : "Worldwide globe loaded; no mapped signals in this window yet.";
     if (!events.length) {
-      app.innerHTML = globeHero(points, mapData.continents) + searchDesk() + `<section class="empty"><h2>Nothing matches yet</h2>
+      app.innerHTML = globeHero(points, mapData.continents, undefined, data.freshness || mapData.freshness) + searchDesk() + `<section class="empty"><h2>Nothing matches yet</h2>
         <p>That does not mean nothing happened. Try a wider time period, a different subject, or a simpler search word.</p>
         <p><button class="button-quiet" id="empty-clear">Clear search and filters</button></p></section>`;
       mountGlobe(points); bindSearch();
@@ -600,7 +622,7 @@ async function viewFeed() {
     const [lead, ...rest] = events;
     const ranked = rest.slice(0, filtered ? 11 : 9);
     const more = rest.slice(filtered ? 11 : 9);
-    app.innerHTML = globeHero(points, mapData.continents) + searchDesk() + `
+    app.innerHTML = globeHero(points, mapData.continents, undefined, data.freshness || mapData.freshness) + searchDesk() + `
       <section class="briefing-head" id="briefing">
         <p class="kicker">${filtered ? "Search results" : "Nigeria briefing"}</p>
         <h2 class="page-title">${filtered ? "What we found" : "What Nigeria should know now"}</h2>
@@ -667,7 +689,7 @@ async function viewEvent(id) {
     <h1>${esc(e.headline)}</h1>
     <p class="standfirst">${esc(e.summary)}</p>
     ${imageFigure(e, "article", true)}
-    <p class="byline">Location: ${esc(e.location)} · Time picked up: ${fullDate(e.occurred_at)}</p>
+    <p class="byline">Location: ${esc(e.location)} · ${esc(e.timestampLabel)}: ${fullDate(e.timestampAt)}${e.published_at ? ` · Published ${fullDate(e.published_at)}` : ""}${e.updated_at ? ` · Updated ${fullDate(e.updated_at)}` : ""} · First seen ${fullDate(e.first_seen_at || e.occurred_at)}</p>
     ${reportingLine(e)}
     <p>${esc(raw.status_note || "Publisher strength is shown above; specific checks still needed are listed below.")}</p>
     ${assessment(e)}
@@ -690,6 +712,30 @@ async function viewEvent(id) {
                      label: "related developments", section: "related"})}</section>` : ""}
   </article>`;
   bindSeeMore();
+}
+
+async function viewRecent() {
+  setNav("recent");
+  loading("Loading the latest worldwide", "Newest published and updated stories first.");
+  statusLine.textContent = "Recent · latest worldwide, newest first.";
+  try {
+    const d = await api("/api/recent?hours=6&limit=60");
+    const events = (d.events || []).map(normalise);
+    showFreshness(d.freshness);
+    app.innerHTML = `
+      <section class="briefing-head" id="recent">
+        <p class="kicker">Recent · Current</p>
+        <h1 class="page-title">Latest worldwide</h1>
+        <p class="dek">${d.count} ${d.count === 1 ? "story" : "stories"} published or updated in the last ${d.window_hours} hours, newest first across the Nigeria briefing and World Watch. ${esc(freshnessText(d.freshness))}. Sources are checked every 15 minutes.</p>
+      </section>
+      ${events.length ? seeMoreList({items: events, renderItem: (e, i) => rankedStory(e, i + 1, "recent"),
+          initial: 8, label: "recent stories", section: "recent"})
+        : `<section class="empty"><h2>Nothing new in the last ${d.window_hours} hours</h2><p>Fresh reporting is checked every 15 minutes. The main briefing still holds the most important current stories.</p><p><a href="#/">Open the briefing</a></p></section>`}`;
+    bindSeeMore();
+  } catch {
+    statusLine.textContent = "Recent stories could not be loaded.";
+    app.innerHTML = errorBox("Recent unavailable", "We could not load the latest worldwide stories.");
+  }
 }
 
 async function viewImpact() {
@@ -739,9 +785,10 @@ async function viewMap() {
   try {
     const data = await api("/api/map?hours=168");
     const points = (data.points || []).map(normalise);
+    showFreshness(data.freshness);
     const byContinent = {};
     for (const e of points) (byContinent[e.continent] ||= []).push(e);
-    app.innerHTML = globeHero(points, data.continents, "Every continent. Every major signal.") + `
+    app.innerHTML = globeHero(points, data.continents, "Every continent. Every major signal.", data.freshness) + `
       <section class="briefing-head">
         <p class="kicker">World map</p>
         <h2 class="page-title">Where developments were reported</h2>
@@ -928,6 +975,7 @@ function route() {
   const hash = location.hash || "#/";
   const [, page, arg] = hash.split("/");
   if (page === "event") return viewEvent(arg);
+  if (page === "recent") return viewRecent();
   if (page === "impact") return viewImpact();
   if (page === "map") return viewMap();
   if (page === "watchlists") return viewWatchlists();
@@ -1013,3 +1061,5 @@ initFooter();
 
 window.addEventListener("hashchange", route);
 route();
+refreshFreshness();
+setInterval(refreshFreshness, 60000);

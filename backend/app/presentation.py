@@ -342,6 +342,45 @@ def status_for(event: dict, publisher_names: list[str] | None = None) -> tuple[s
     return "One outlet reports", "Based on one news report so far; a second independent report would strengthen it."
 
 
+def _iso_dt(value):
+    try:
+        dt=datetime.fromisoformat(str(value or "").replace("Z","+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+def timestamp_fields(event: dict, sources: list[dict] | None = None) -> dict:
+    """Honest story times: source publication/update beats ingestion.
+
+    occurred_at is the source event/publication time for RSS/GDELT and the
+    event time for official feeds.  last_seen_at is only when Catalyst last
+    saw the item in a feed, so it is never labelled Published.  A later
+    source update (or a genuinely newer corroborating report) is Updated.
+    """
+    sources = sources or event.get("sources") or []
+    feed_names=" ".join(str(s.get("name","")) for s in sources).lower()
+    official=any(x in feed_names for x in ("usgs","nasa")) or str(event.get("source","")).lower() in {"usgs","nasa eonet"}
+    published=_iso_dt(event.get("published_at"))
+    if published is None and not official:
+        # Existing RSS/GDELT rows stored the article time in occurred_at.
+        published=_iso_dt(event.get("occurred_at"))
+    source_updated=_iso_dt(event.get("source_updated_at") or event.get("updated_at"))
+    first_seen=_iso_dt(event.get("first_seen_at"))
+    last_seen=_iso_dt(event.get("last_seen_at"))
+    occurred=_iso_dt(event.get("occurred_at"))
+    # Updated only when the source says so, or corroboration arrived after
+    # first pickup.  Routine re-seeing the same RSS item is not an update.
+    updated=source_updated
+    if updated is None and first_seen and last_seen and last_seen>first_seen and len(sources)>1:
+        updated=last_seen
+    candidates=[(published,"Published"),(updated,"Updated")] if (published or updated) else [(occurred,"Recorded"),(first_seen,"First seen")]
+    latest_at,latest_label=max(((dt,label) for dt,label in candidates if dt),key=lambda x:x[0],default=(None,"First seen"))
+    fmt=lambda dt: dt.astimezone(timezone.utc).isoformat(timespec="seconds") if dt else ""
+    return {"published_at":fmt(published),"updated_at":fmt(updated),
+            "source_updated_at":fmt(source_updated),"first_seen_at":fmt(first_seen),
+            "last_seen_at":fmt(last_seen),"latest_at":fmt(latest_at),
+            "timestamp_at":fmt(latest_at),"timestamp_label":latest_label}
+
 def present_event(event: dict) -> dict:
     """Return a copy enriched with plain-English fields for the UI/API."""
     e = deepcopy(event)
@@ -556,6 +595,7 @@ def present_event(event: dict) -> dict:
         "reporting_label": status,
         "briefing_scope": scope,
         "briefing_reason": scope_reason,
+        **timestamp_fields(e, presented_sources),
         "editorial_why": why,
         **image,
     })
@@ -790,6 +830,10 @@ def merge_presented(events: list[dict]) -> list[dict]:
         cur["first_seen_at"] = min(str(e.get("first_seen_at") or e.get("occurred_at", "")) for e in group)
         cur["occurred_at"] = min(str(e.get("occurred_at", "")) for e in group)
         cur["last_seen_at"] = max(str(e.get("last_seen_at") or e.get("occurred_at", "")) for e in group)
+        pubs=[str(e.get("published_at")) for e in group if e.get("published_at")]
+        upds=[str(e.get("source_updated_at") or e.get("updated_at")) for e in group if e.get("source_updated_at") or e.get("updated_at")]
+        if pubs: cur["published_at"]=min(pubs)
+        if upds: cur["source_updated_at"]=max(upds)
         # Re-present with every publisher attached: status/confidence/scope refresh.
         refreshed = present_event(cur)
         refreshed["id"] = cur["id"]

@@ -1,6 +1,6 @@
 from __future__ import annotations
 import hashlib, json, re, secrets, sqlite3, time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from .editorial import briefing_order
 from .coherence import headlines_same_story, summary_coherent
@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS events (
   timeline_json TEXT NOT NULL DEFAULT '[]', is_demo INTEGER NOT NULL DEFAULT 0,
   image_url TEXT DEFAULT '', image_source TEXT DEFAULT '',
   image_alt TEXT DEFAULT '', image_caption TEXT DEFAULT '',
-  image_width INTEGER DEFAULT 0, image_height INTEGER DEFAULT 0
+  image_width INTEGER DEFAULT 0, image_height INTEGER DEFAULT 0,
+  published_at TEXT DEFAULT '', source_updated_at TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_rank ON events(rank_score DESC);
 CREATE INDEX IF NOT EXISTS idx_events_cat ON events(category, occurred_at DESC);
@@ -94,7 +95,8 @@ class Store:
         for name, ddl in (
                 ("image_url", "TEXT DEFAULT ''"), ("image_source", "TEXT DEFAULT ''"),
                 ("image_alt", "TEXT DEFAULT ''"), ("image_caption", "TEXT DEFAULT ''"),
-                ("image_width", "INTEGER DEFAULT 0"), ("image_height", "INTEGER DEFAULT 0")):
+                ("image_width", "INTEGER DEFAULT 0"), ("image_height", "INTEGER DEFAULT 0"),
+                ("published_at", "TEXT DEFAULT ''"), ("source_updated_at", "TEXT DEFAULT ''")):
             if name not in columns:
                 self.conn.execute(f"ALTER TABLE events ADD COLUMN {name} {ddl}")
         self.conn.commit()
@@ -202,15 +204,16 @@ class Store:
                "title": ev.get("title", ""), "summary": ev.get("summary", ""),
                "image_url": ev.get("image_url", ""), "image_source": ev.get("image_source", ""),
                "image_alt": ev.get("image_alt", ""), "image_caption": ev.get("image_caption", ""),
-               "image_width": ev.get("image_width", 0), "image_height": ev.get("image_height", 0)}
+               "image_width": ev.get("image_width", 0), "image_height": ev.get("image_height", 0),
+               "published_at": ev.get("published_at", ""), "source_updated_at": ev.get("source_updated_at", "")}
         if row is None:
             eid = hashlib.sha256(key.encode()).hexdigest()[:16]
             self.conn.execute(
                 """INSERT INTO events (id,cluster_key,title,summary,category,country,region,latitude,longitude,
                    occurred_at,first_seen_at,last_seen_at,severity,confidence,confidence_label,nigeria_impact,
                    rank_score,source_count,mentions,sources_json,sectors_json,why_it_matters,watch_next,timeline_json,is_demo,
-                   image_url,image_source,image_alt,image_caption,image_width,image_height)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   image_url,image_source,image_alt,image_caption,image_width,image_height,published_at,source_updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (eid, key, ev["title"], ev.get("summary", ""), ev["category"], ev.get("country", ""),
                  ev.get("region", ""), ev.get("latitude"), ev.get("longitude"), ev["occurred_at"], ts, ts,
                  ev["severity"], ev["confidence"], ev["confidence_label"], ev["nigeria_impact"], ev.get("rank_score", 0),
@@ -220,7 +223,8 @@ class Store:
                  1 if ev.get("is_demo") else 0,
                  ev.get("image_url", ""), ev.get("image_source", ""),
                  ev.get("image_alt", ""), ev.get("image_caption", ""),
-                 int(ev.get("image_width") or 0), int(ev.get("image_height") or 0)))
+                 int(ev.get("image_width") or 0), int(ev.get("image_height") or 0),
+                 ev.get("published_at", ""), ev.get("source_updated_at", "")))
             self.conn.commit(); self._invalidate_cache(); return True
         sources = json.loads(row["sources_json"])
         existing_src = next((s for s in sources if src["url"] and s.get("url") == src["url"]), None)
@@ -286,7 +290,9 @@ class Store:
                rank_score=MAX(rank_score,?), confidence=?, confidence_label=?,
                sources_json=?, sectors_json=?, timeline_json=?, why_it_matters=?, watch_next=?,
                image_url=?, image_source=?, image_alt=?, image_caption=?,
-               image_width=?, image_height=?
+               image_width=?, image_height=?,
+               published_at=CASE WHEN published_at='' OR (?<>'' AND ?<published_at) THEN ? ELSE published_at END,
+               source_updated_at=CASE WHEN ?<>'' AND ? > source_updated_at THEN ? ELSE source_updated_at END
                WHERE cluster_key=?""",
             (title, summary, category, ts, len(sources), ev.get("mentions", 1),
              ev["severity"], ev["nigeria_impact"], ev.get("rank_score", 0),
@@ -296,7 +302,9 @@ class Store:
              best_image.get("image_url", ""), best_image.get("image_source", ""),
              best_image.get("image_alt", ""), best_image.get("image_caption", ""),
              int(best_image.get("image_width") or 0),
-             int(best_image.get("image_height") or 0), key))
+             int(best_image.get("image_height") or 0),
+             ev.get("published_at", ""), ev.get("published_at", ""), ev.get("published_at", ""),
+             ev.get("source_updated_at", ""), ev.get("source_updated_at", ""), ev.get("source_updated_at", ""), key))
         self.conn.commit(); self._invalidate_cache(); return False
 
     def query_events(self, *, q="", category="", country="", min_impact=0.0,
@@ -340,7 +348,7 @@ class Store:
             events.sort(key=lambda e: (float(e.get("nigeria_impact") or 0),
                                        float(e.get("severity") or 0)), reverse=True)
         elif sort == "recent":
-            events.sort(key=lambda e: str(e.get("occurred_at", "")), reverse=True)
+            events.sort(key=lambda e: str(e.get("latest_at") or e.get("occurred_at", "")), reverse=True)
         elif sort == "severity":
             events.sort(key=lambda e: float(e.get("severity") or 0), reverse=True)
         return events[offset:offset + limit]
@@ -477,11 +485,68 @@ class Store:
                 "location_label", "continent", "location_precision",
                 "latitude", "longitude", "severity", "severity_label",
                 "nigeria_impact", "impact_label", "heat", "map_scope",
-                "occurred_at", "first_seen_at", "status_label", "publisher_names",
+                "occurred_at", "published_at", "updated_at", "source_updated_at",
+                "first_seen_at", "last_seen_at", "latest_at", "timestamp_at", "timestamp_label", "status_label", "publisher_names",
                 "publisher_count", "briefing_scope", "mentions",
                 "image_url", "image_source", "image_alt", "image_caption",
                 "image_width", "image_height")})
         return points
+
+    def recent_events(self, hours=6, limit=60, offset=0) -> dict:
+        """Latest worldwide: main + World Watch, strictly newest first.
+
+        Sorted by latest_at (source published/updated time, else recorded/
+        first-seen), never by rank and never by routine feed re-seeing.
+        """
+        merged = self._merged_snapshot(
+            ("recent-pool",),
+            lambda: self.conn.execute(
+                "SELECT * FROM events ORDER BY last_seen_at DESC LIMIT 1500").fetchall(),
+            fetch=1500)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=int(hours))
+        def parse(v):
+            try:
+                dt=datetime.fromisoformat(str(v or "").replace("Z","+00:00"))
+                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                return None
+        recent=[]
+        for e in merged:
+            if e.get("briefing_scope") not in {"main","world"} or e.get("is_demo"):
+                continue
+            dt=parse(e.get("latest_at") or e.get("occurred_at"))
+            if dt and dt>=cutoff:
+                recent.append(e)
+        recent.sort(key=lambda e: str(e.get("latest_at") or e.get("occurred_at","")), reverse=True)
+        return {"window_hours": int(hours), "count": len(recent),
+                "events": recent[offset:offset+limit],
+                "freshness": self.freshness(recent_count=len(recent), window_hours=int(hours))}
+
+    def freshness(self, recent_count=None, window_hours=6) -> dict:
+        """Ingestion freshness: sources are checked every 15 minutes.
+        Delayed when no source has succeeded for over 30 minutes."""
+        row=self.conn.execute(
+            "SELECT MAX(finished_at) t FROM ingestion_runs WHERE status='ok'").fetchone()
+        last=row["t"] if row else None
+        now=datetime.now(timezone.utc)
+        last_dt=None
+        if last:
+            try:
+                last_dt=datetime.fromisoformat(str(last).replace("Z","+00:00"))
+                if not last_dt.tzinfo: last_dt=last_dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                last_dt=None
+        age_min=round((now-last_dt).total_seconds()/60) if last_dt else None
+        status="unknown" if last_dt is None else ("delayed" if age_min>30 else "live")
+        if recent_count is None:
+            recent_count=self.recent_events(hours=window_hours, limit=1)["count"]
+        return {"status": status, "is_live": status=="live",
+                "last_ingestion_at": last or "",
+                "last_updated_at": last or "",
+                "minutes_ago": age_min,
+                "next_expected_at": (last_dt+timedelta(minutes=15)).isoformat(timespec="seconds") if last_dt else "",
+                "check_interval_minutes": 15,
+                "recent_count": recent_count, "recent_window_hours": int(window_hours)}
 
     def impact_summary(self, hours=168) -> dict:
         events = self.query_events(hours=hours, sort="impact", limit=500)
@@ -523,7 +588,7 @@ class Store:
         msgs = self.conn.execute("SELECT COUNT(*) c FROM contact_messages").fetchone()["c"]
         return {"events_total": total, "demo_events": demo,
                 "newsletter_subscribers": subs, "contact_messages": msgs,
-                "intent": self.intent_summary(),
+                "intent": self.intent_summary(), "freshness": self.freshness(),
                 "last_success_by_source": last_ok,
                 "recent_runs": runs, "generated_at": now_iso()}
 

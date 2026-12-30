@@ -61,9 +61,9 @@ def make_store(count: int) -> Store:
             json.dumps([]), "", "",
             json.dumps([{"at": occurred, "note": "First recorded"}]), 0,
             f"https://cdn.punchng.com/uploads/story-{i}.jpg", "Punch",
-            title, "Image: Punch", 1200, 675))
+            title, "Image: Punch", 1200, 675, occurred, ""))
     store.conn.executemany(
-        "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     store.conn.commit()
     return store
 

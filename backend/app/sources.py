@@ -51,6 +51,7 @@ def parse_usgs(payload: dict) -> list[dict]:
               "summary": f"USGS recorded a magnitude {mag:.1f} earthquake near {location}. Damage and casualties, if any, are not shown by this feed.",
               "category": "disaster", "country": country_name(place.split(",")[-1].strip()) or place.split(",")[-1].strip(), "region": location,
               "latitude": coords[1], "longitude": coords[0], "occurred_at": when,
+              "source_updated_at": datetime.fromtimestamp((p.get("updated") or 0)/1000,tz=timezone.utc).isoformat(timespec="seconds") if p.get("updated") else "",
               "source": "USGS", "url": p.get("url", ""), "mentions": 1,
               **normalise_image({"url": p.get("image") or p.get("imageUrl") or "",
                                  "source": "official", "credit": "USGS"},
@@ -184,7 +185,7 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
         ev = {"title": title, "summary": summary,
               "category": categorize(f"{title} {verb}"), "country": country_label or country, "region": place,
               "latitude": _f(row[G["lat"]]), "longitude": _f(row[G["lon"]]),
-              "occurred_at": when, "source": "GDELT", "url": row[G["url"]], "mentions": mentions}
+              "occurred_at": when, "published_at": when, "source": "GDELT", "url": row[G["url"]], "mentions": mentions}
         verb_category = {
             "assault": "conflict", "fight": "conflict", "mass violence": "conflict",
             "threat": "conflict", "coercion": "conflict", "force posture": "conflict",
@@ -308,7 +309,7 @@ def _rss_date(value: str = "") -> str:
         try:
             return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat(timespec="seconds")
         except Exception:
-            return datetime.now(timezone.utc).isoformat(timespec="seconds")
+            return ""
 
 def _detect_place(text: str, publisher: str) -> tuple[str, str]:
     return _geo_detect_place(text, publisher)
@@ -440,7 +441,9 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
         ev = {"title": title, "summary": summary, "category": category,
               "country": geo["country"] or country, "region": region,
               "latitude": geo["latitude"], "longitude": geo["longitude"],
-              "occurred_at": _rss_date(field("pubDate", "published", "updated")),
+              "occurred_at": _rss_date(field("pubDate", "published", "updated")) or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "published_at": _rss_date(field("pubDate", "published")),
+              "source_updated_at": _rss_date(field("updated")),
               "source": f"RSS: {publisher}", "url": url, "mentions": 1,
               "publisher": publisher, "feed_categories": categories}
         ev.update(choose_image(
