@@ -3,6 +3,7 @@ import hashlib, json, re, sqlite3, time
 from datetime import datetime, timezone
 from pathlib import Path
 from .editorial import briefing_order
+from .images import choose_image
 from .presentation import SECTOR_LABELS, _same_story, merge_presented, present_event, story_identity
 
 SCHEMA = """
@@ -18,7 +19,10 @@ CREATE TABLE IF NOT EXISTS events (
   source_count INTEGER NOT NULL DEFAULT 1, mentions INTEGER NOT NULL DEFAULT 1,
   sources_json TEXT NOT NULL DEFAULT '[]', sectors_json TEXT NOT NULL DEFAULT '[]',
   why_it_matters TEXT DEFAULT '', watch_next TEXT DEFAULT '',
-  timeline_json TEXT NOT NULL DEFAULT '[]', is_demo INTEGER NOT NULL DEFAULT 0
+  timeline_json TEXT NOT NULL DEFAULT '[]', is_demo INTEGER NOT NULL DEFAULT 0,
+  image_url TEXT DEFAULT '', image_source TEXT DEFAULT '',
+  image_alt TEXT DEFAULT '', image_caption TEXT DEFAULT '',
+  image_width INTEGER DEFAULT 0, image_height INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_events_rank ON events(rank_score DESC);
 CREATE INDEX IF NOT EXISTS idx_events_cat ON events(category, occurred_at DESC);
@@ -68,6 +72,14 @@ class Store:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        # Migrate databases created before report images existed.
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(events)")}
+        for name, ddl in (
+                ("image_url", "TEXT DEFAULT ''"), ("image_source", "TEXT DEFAULT ''"),
+                ("image_alt", "TEXT DEFAULT ''"), ("image_caption", "TEXT DEFAULT ''"),
+                ("image_width", "INTEGER DEFAULT 0"), ("image_height", "INTEGER DEFAULT 0")):
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE events ADD COLUMN {name} {ddl}")
         self.conn.commit()
         # Presented/merged snapshot cache.  Presentation + corroboration is
         # the expensive read path; it only changes when ingestion writes.
@@ -156,25 +168,38 @@ class Store:
                 if story_identity(self._raw(cand)) == story_identity(ev):
                     row = cand; key = cand["cluster_key"]; break
         ts = now_iso()
-        src = {"name": ev["source"], "url": ev.get("url", ""), "seen_at": ts, "publisher": ev.get("publisher", "")}
+        src = {"name": ev["source"], "url": ev.get("url", ""), "seen_at": ts, "publisher": ev.get("publisher", ""),
+               "image_url": ev.get("image_url", ""), "image_source": ev.get("image_source", ""),
+               "image_alt": ev.get("image_alt", ""), "image_caption": ev.get("image_caption", ""),
+               "image_width": ev.get("image_width", 0), "image_height": ev.get("image_height", 0)}
         if row is None:
             eid = hashlib.sha256(key.encode()).hexdigest()[:16]
             self.conn.execute(
                 """INSERT INTO events (id,cluster_key,title,summary,category,country,region,latitude,longitude,
                    occurred_at,first_seen_at,last_seen_at,severity,confidence,confidence_label,nigeria_impact,
-                   rank_score,source_count,mentions,sources_json,sectors_json,why_it_matters,watch_next,timeline_json,is_demo)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   rank_score,source_count,mentions,sources_json,sectors_json,why_it_matters,watch_next,timeline_json,is_demo,
+                   image_url,image_source,image_alt,image_caption,image_width,image_height)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (eid, key, ev["title"], ev.get("summary", ""), ev["category"], ev.get("country", ""),
                  ev.get("region", ""), ev.get("latitude"), ev.get("longitude"), ev["occurred_at"], ts, ts,
                  ev["severity"], ev["confidence"], ev["confidence_label"], ev["nigeria_impact"], ev.get("rank_score", 0),
                  1, ev.get("mentions", 1), json.dumps([src]), json.dumps(ev.get("affected_sectors", [])),
                  ev.get("why_it_matters", ""), ev.get("watch_next", ""),
                  json.dumps([{"at": ts, "note": "First picked up from news reporting" if ev["source"] == "GDELT" else f"First recorded by {ev['source']}"}]),
-                 1 if ev.get("is_demo") else 0))
+                 1 if ev.get("is_demo") else 0,
+                 ev.get("image_url", ""), ev.get("image_source", ""),
+                 ev.get("image_alt", ""), ev.get("image_caption", ""),
+                 int(ev.get("image_width") or 0), int(ev.get("image_height") or 0)))
             self.conn.commit(); self._invalidate_cache(); return True
         sources = json.loads(row["sources_json"])
-        if not any(s["url"] == src["url"] and src["url"] for s in sources):
+        existing_src = next((s for s in sources if src["url"] and s.get("url") == src["url"]), None)
+        if existing_src is None:
             sources.append(src)
+        elif src.get("image_url") and not existing_src.get("image_url"):
+            # Backfill image metadata onto an already-known article.
+            for field in ("image_url", "image_source", "image_alt",
+                          "image_caption", "image_width", "image_height"):
+                existing_src[field] = src.get(field, "")
         timeline = json.loads(row["timeline_json"])
         note = ("Another related news signal was grouped into this story"
                 if ev["source"] == "GDELT" else f"Update recorded by {ev['source']}")
@@ -187,18 +212,40 @@ class Store:
         summary = ev.get("summary", "") if len(ev.get("summary", "")) > len(row["summary"] or "") else row["summary"]
         category = ev["category"] if row["category"] in ("world", "politics") else row["category"]
         sectors = sorted(set(json.loads(row["sectors_json"])) | set(ev.get("affected_sectors", [])))
+        # Backfill/upgrade the report image when a later fetch finds one.
+        row_keys = row.keys()
+        best_image = choose_image([
+            {"url": row["image_url"] if "image_url" in row_keys else "",
+             "credit": row["image_source"] if "image_source" in row_keys else "",
+             "alt": row["image_alt"] if "image_alt" in row_keys else "",
+             "caption": row["image_caption"] if "image_caption" in row_keys else "",
+             "width": row["image_width"] if "image_width" in row_keys else 0,
+             "height": row["image_height"] if "image_height" in row_keys else 0,
+             "source": "media:content"},
+            {"url": ev.get("image_url", ""), "credit": ev.get("image_source", ""),
+             "alt": ev.get("image_alt", ""), "caption": ev.get("image_caption", ""),
+             "width": ev.get("image_width", 0), "height": ev.get("image_height", 0),
+             "source": "og:image"}],
+            publisher=ev.get("publisher", ""), headline=title,
+            location=ev.get("region", ""))
         self.conn.execute(
             """UPDATE events SET title=?, summary=?, category=?, last_seen_at=?, source_count=?,
                mentions=mentions+?, severity=MAX(severity,?), nigeria_impact=MAX(nigeria_impact,?),
                rank_score=MAX(rank_score,?), confidence=?, confidence_label=?,
-               sources_json=?, sectors_json=?, timeline_json=?, why_it_matters=?, watch_next=?
+               sources_json=?, sectors_json=?, timeline_json=?, why_it_matters=?, watch_next=?,
+               image_url=?, image_source=?, image_alt=?, image_caption=?,
+               image_width=?, image_height=?
                WHERE cluster_key=?""",
             (title, summary, category, ts, len(sources), ev.get("mentions", 1),
              ev["severity"], ev["nigeria_impact"], ev.get("rank_score", 0),
              round(new_conf, 2), label,
              json.dumps(sources[-20:]), json.dumps(sectors), json.dumps(timeline[-30:]),
              ev.get("why_it_matters", "") or row["why_it_matters"],
-             ev.get("watch_next", "") or row["watch_next"], key))
+             ev.get("watch_next", "") or row["watch_next"],
+             best_image.get("image_url", ""), best_image.get("image_source", ""),
+             best_image.get("image_alt", ""), best_image.get("image_caption", ""),
+             int(best_image.get("image_width") or 0),
+             int(best_image.get("image_height") or 0), key))
         self.conn.commit(); self._invalidate_cache(); return False
 
     def query_events(self, *, q="", category="", country="", min_impact=0.0,
@@ -380,7 +427,9 @@ class Store:
                 "latitude", "longitude", "severity", "severity_label",
                 "nigeria_impact", "impact_label", "heat", "map_scope",
                 "occurred_at", "first_seen_at", "status_label", "publisher_names",
-                "publisher_count", "briefing_scope", "mentions")})
+                "publisher_count", "briefing_scope", "mentions",
+                "image_url", "image_source", "image_alt", "image_caption",
+                "image_width", "image_height")})
         return points
 
     def impact_summary(self, hours=168) -> dict:

@@ -62,6 +62,12 @@ function normalise(e) {
     heat: Number(e.heat || Math.max(Number(e.severity||0), Number(e.nigeria_impact||0))),
     continent: e.continent || "World",
     publisher: e.source_label || (e.sources && e.sources[0] && (e.sources[0].publisher || e.sources[0].name)) || "Source",
+    imageUrl: e.image_url || "",
+    imageAlt: e.image_alt || headline,
+    imageCaption: e.image_caption || (e.image_source ? `Image: ${e.image_source}` : ""),
+    imageCredit: e.image_source || "",
+    imageWidth: Number(e.image_width || 0),
+    imageHeight: Number(e.image_height || 0),
   };
 }
 
@@ -145,9 +151,32 @@ function reportingLine(e) {
   const names = e.publisherNames.length ? e.publisherNames.join(", ") : e.publisher;
   return `<p class="byline reporting-line"><strong>${esc(e.status)}:</strong> ${esc(names)}</p>`;
 }
+function imageFigure(e, variant = "card", eager = false) {
+  const label = `${e.categoryLabel} · ${e.location}`;
+  const fallback = `<div class="report-image-fallback" aria-hidden="true">
+      <img src="logo.svg" alt="" width="54" height="54">
+      <span class="fallback-kicker">Catalyst Radar signal</span>
+      <strong>${esc(label)}</strong>
+      <span class="fallback-rings"></span>
+    </div>`;
+  if (!e.imageUrl) {
+    return `<figure class="report-image report-image-${variant} image-failed">${fallback}</figure>`;
+  }
+  const dims = e.imageWidth && e.imageHeight
+    ? ` width="${e.imageWidth}" height="${e.imageHeight}"` : "";
+  return `<figure class="report-image report-image-${variant}">
+    <img src="${esc(e.imageUrl)}" alt="${esc(e.imageAlt)}"${dims}
+      loading="${eager ? "eager" : "lazy"}" decoding="async"
+      ${eager ? 'fetchpriority="high"' : ""} referrerpolicy="no-referrer"
+      onerror="this.closest('.report-image').classList.add('image-failed');this.remove()">
+    ${fallback}
+    ${e.imageCaption ? `<figcaption>${esc(e.imageCaption)}</figcaption>` : ""}
+  </figure>`;
+}
 function leadStory(e) {
   return `<article class="lead">
     <p class="kicker">Lead signal</p>
+    ${imageFigure(e, "lead", true)}
     ${metaLine(e)}
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
     <p class="standfirst">${esc(e.summary)}</p>
@@ -161,12 +190,13 @@ function leadStory(e) {
 function rankedStory(e, index) {
   return `<li>
     <div class="rank" aria-hidden="true">${index}</div>
-    <article>
-      ${metaLine(e)}
+    <article class="ranked-body">
+      ${imageFigure(e, "thumb")}
+      <div class="ranked-copy">${metaLine(e)}
       <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
       <p>${esc(e.summary)}</p>
       <p class="why"><strong>Why it matters:</strong> ${esc(e.why)}</p>
-      ${reportingLine(e)}
+      ${reportingLine(e)}</div>
     </article>
     <aside class="mini-assessment" aria-label="Assessment">
       <p>Importance for Nigeria<br><b>${Number(e.nigeria_impact).toFixed(1)}/10 · ${esc(e.impactLabel)}</b></p>
@@ -177,6 +207,7 @@ function rankedStory(e, index) {
 }
 function storyBlock(e) {
   return `<article class="story">
+    ${imageFigure(e, "card")}
     ${metaLine(e)}
     <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
     <p>${esc(e.summary)}</p>
@@ -234,6 +265,7 @@ function selectedPanel(e){
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
     <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${ago(e.occurred_at)}</p>
     <p class="precision-line">${esc(precisionLine(e))}</p>
+    ${imageFigure(e, "signal")}
     <p>${esc(e.summary)}</p>
     <p class="selected-why"><strong>Why Nigeria should care:</strong> ${esc(e.why)}</p>
     ${reportingLine(e)}
@@ -471,6 +503,7 @@ async function viewEvent(id) {
     ${metaLine(e)}
     <h1>${esc(e.headline)}</h1>
     <p class="standfirst">${esc(e.summary)}</p>
+    ${imageFigure(e, "article", true)}
     <p class="byline">Location: ${esc(e.location)} · Time picked up: ${fullDate(e.occurred_at)}</p>
     ${reportingLine(e)}
     <p>${esc(raw.status_note || "Publisher strength is shown above; specific checks still needed are listed below.")}</p>

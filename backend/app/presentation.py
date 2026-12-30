@@ -17,6 +17,7 @@ from .editorial import (calibrate_scores, editorial_scope, is_truncated_headline
                         repair_headline, specific_unknowns, specific_watch, specific_why)
 from .scoring import affected_sectors, categorize
 from .geography import locate_event
+from .images import event_image
 
 # GDELT uses FIPS-style codes (NI = Nigeria, LY = Libya); other feeds may use
 # ISO codes or names.  Cover the countries most likely to matter to this
@@ -502,6 +503,8 @@ def present_event(event: dict) -> dict:
     elif scope == "exclude":
         e["rank_score"] = round(e["rank_score"] * 0.1, 3)
 
+    image = event_image({**e, "publisher_names": publisher_names},
+                        headline=headline, location=location)
     impact = float(e.get("nigeria_impact") or 0)
     severity = float(e.get("severity") or 0)
     confidence = float(e.get("confidence") or 0)
@@ -542,6 +545,7 @@ def present_event(event: dict) -> dict:
         "briefing_scope": scope,
         "briefing_reason": scope_reason,
         "editorial_why": why,
+        **image,
     })
     # Timeline notes in plain English.
     timeline = []

@@ -14,6 +14,7 @@ from .editorial import (NIGERIA_PLACES, WEST_AFRICA, editorial_scope,
                         is_truncated_headline, repair_headline)
 from .scoring import categorize, score_event, rank_score
 from .geography import detect_place as _geo_detect_place, locate_event
+from .images import choose_image, normalise_image
 
 UA = {"User-Agent": "CatalystRadar/1.0 (Nigeria-impact event radar; contact via site)"}
 
@@ -25,6 +26,10 @@ def _age_hours(iso: str) -> float:
         return 0.0
 
 def _finalise(ev: dict, **score_kw) -> dict:
+    for field in ("image_url", "image_source", "image_alt", "image_caption"):
+        ev.setdefault(field, "")
+    for field in ("image_width", "image_height"):
+        ev.setdefault(field, 0)
     ev.update(score_event(title=ev["title"], summary=ev.get("summary", ""),
                           category=ev["category"], country=ev.get("country", ""), **score_kw))
     ev["rank_score"] = rank_score(ev["severity"], ev["nigeria_impact"], ev["confidence"],
@@ -45,7 +50,10 @@ def parse_usgs(payload: dict) -> list[dict]:
               "summary": f"USGS recorded a magnitude {mag:.1f} earthquake near {location}. Damage and casualties, if any, are not shown by this feed.",
               "category": "disaster", "country": country_name(place.split(",")[-1].strip()) or place.split(",")[-1].strip(), "region": location,
               "latitude": coords[1], "longitude": coords[0], "occurred_at": when,
-              "source": "USGS", "url": p.get("url", ""), "mentions": 1}
+              "source": "USGS", "url": p.get("url", ""), "mentions": 1,
+              **normalise_image({"url": p.get("image") or p.get("imageUrl") or "",
+                                 "source": "official", "credit": "USGS"},
+                                publisher="USGS")}
         out.append(_finalise(ev, magnitude=float(mag), official_source=True))
     return out
 
@@ -82,7 +90,10 @@ def parse_eonet(payload: dict) -> list[dict]:
               "category": EONET_CATEGORY.get(cat_id, categorize(title)),
               "country": "", "region": title.split(",")[-1].strip() if "," in title else "", "latitude": coords[1] if len(coords) > 1 else None,
               "longitude": coords[0] if coords else None, "occurred_at": when,
-              "source": "NASA EONET", "url": (e.get("sources") or [{}])[0].get("url", ""), "mentions": 1}
+              "source": "NASA EONET", "url": (e.get("sources") or [{}])[0].get("url", ""), "mentions": 1,
+              **normalise_image({"url": e.get("image") or e.get("imageUrl") or "",
+                                 "source": "official", "credit": "NASA EONET"},
+                                publisher="NASA EONET")}
         out.append(_finalise(ev, official_source=True))
     return out
 
@@ -183,7 +194,18 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
         }
         if ev["category"] == "world" and verb in verb_category:
             ev["category"] = verb_category[verb]
-        out.append(_finalise(ev, mentions=mentions, goldstein=goldstein))
+        _finalise(ev, mentions=mentions, goldstein=goldstein)
+        ev["publisher"] = publisher
+        scope, _reason, why = editorial_scope(
+            headline=title, summary=summary, category=ev["category"],
+            country=country_label or country, location=place, publisher=publisher,
+            source="GDELT", severity=ev["severity"],
+            nigeria_impact=ev["nigeria_impact"], mentions=mentions)
+        ev["briefing_scope"] = scope
+        if why:
+            ev["why_it_matters"] = why
+        if scope != "exclude":
+            out.append(ev)
         if len(out) >= limit:
             break
     return out
@@ -197,7 +219,10 @@ async def fetch_gdelt(client: httpx.AsyncClient) -> list[dict]:
     with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
         name = zf.namelist()[0]
         text = zf.read(name).decode("utf-8", errors="replace")
-    return parse_gdelt_tsv(text)
+    events = parse_gdelt_tsv(text)
+    # Article metadata supplies report images for GDELT stories, which
+    # otherwise arrive pictureless.  Capped, cached and robots-aware.
+    return await enrich_rss_events(client, events, max_articles=12)
 
 FETCHERS = {"GDELT": fetch_gdelt, "USGS": fetch_usgs, "NASA EONET": fetch_eonet}
 
@@ -287,6 +312,82 @@ def _rss_date(value: str = "") -> str:
 def _detect_place(text: str, publisher: str) -> tuple[str, str]:
     return _geo_detect_place(text, publisher)
 
+def _local_name(tag: str) -> str:
+    return str(tag).rsplit("}", 1)[-1].lower()
+
+def _rss_image_candidates(item, raw_html: str = "") -> list[dict]:
+    """Image candidates from media RSS, enclosures and embedded HTML."""
+    candidates: list[dict] = []
+    for el in item.iter():
+        name = _local_name(el.tag)
+        attrs = {str(k).lower(): str(v) for k, v in el.attrib.items()}
+        url = attrs.get("url") or attrs.get("href") or attrs.get("src") or ""
+        if name == "content" and url:
+            medium = attrs.get("medium", "").lower()
+            mime = attrs.get("type", "").lower()
+            if medium == "image" or mime.startswith("image/") or not (medium or mime):
+                candidates.append({
+                    "url": url, "source": "media:content",
+                    "width": attrs.get("width"), "height": attrs.get("height"),
+                    "alt": attrs.get("alt", ""), "caption": attrs.get("caption", ""),
+                })
+        elif name == "thumbnail" and url:
+            candidates.append({
+                "url": url, "source": "media:thumbnail",
+                "width": attrs.get("width"), "height": attrs.get("height"),
+                "alt": attrs.get("alt", ""),
+            })
+        elif name == "enclosure" and url:
+            mime = attrs.get("type", "").lower()
+            if mime.startswith("image/") or re.search(
+                    r"\.(?:jpe?g|png|webp|avif)(?:\?|$)", url, re.I):
+                candidates.append({"url": url, "source": "enclosure"})
+        elif name == "image":
+            # iTunes-style <itunes:image href="..."> and Atom image links.
+            if url:
+                candidates.append({"url": url, "source": "media:content"})
+            elif (el.text or "").strip():
+                candidates.append({"url": el.text.strip(), "source": "media:content"})
+        elif name == "link" and url:
+            rel = attrs.get("rel", "").lower()
+            mime = attrs.get("type", "").lower()
+            if rel in {"enclosure", "image"} and mime.startswith("image/"):
+                candidates.append({"url": url, "source": "enclosure"})
+        # media:description / media:title can caption the image.
+        if name in {"description", "title"} and candidates and (el.text or "").strip():
+            # Only use short media captions; article descriptions are handled
+            # separately and would duplicate the summary.
+            parent_hint = str(el.tag).lower()
+            if "media" in parent_hint or "search.yahoo.com/mrss" in parent_hint:
+                caption = _clean_text(el.text)
+                if 8 <= len(caption) <= 240 and not candidates[-1].get("caption"):
+                    candidates[-1]["caption"] = caption
+    # Embedded <img> in description/content:encoded, including srcset.
+    for match in re.finditer(r"<img\b[^>]*>", raw_html or "", re.I):
+        tag = match.group(0)
+        def attr(name: str) -> str:
+            m = re.search(rf"\b{name}\s*=\s*[\"']([^\"']+)[\"']", tag, re.I)
+            return html_lib.unescape(m.group(1)) if m else ""
+        srcset = attr("srcset")
+        srcset_urls = []
+        for part in srcset.split(","):
+            bits = part.strip().split()
+            if bits:
+                width = 0
+                if len(bits) > 1 and bits[1].endswith("w"):
+                    try: width = int(bits[1][:-1])
+                    except ValueError: width = 0
+                srcset_urls.append((width, bits[0]))
+        if srcset_urls:
+            width, url = max(srcset_urls)
+            candidates.append({"url": url, "source": "content", "width": width,
+                               "alt": attr("alt")})
+        elif attr("src"):
+            candidates.append({"url": attr("src"), "source": "content",
+                               "width": attr("width"), "height": attr("height"),
+                               "alt": attr("alt")})
+    return candidates
+
 def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
     """Parse RSS/Atom, keep only editorially useful items."""
     root = ET.fromstring(xml_text)
@@ -305,6 +406,8 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
             return ""
         title = _clean_text(field("title"))
         url = _clean_url(field("link"))
+        raw_html = " ".join(field(name) for name in
+                            ("description", "summary", "content", "encoded"))
         description = _clean_text(field("description", "summary", "content"))
         categories = [_clean_text(c.text or "") for c in item.findall("category")]
         categories += [_clean_text(c.get("term", "")) for c in item.findall("{*}category")]
@@ -337,6 +440,9 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
               "occurred_at": _rss_date(field("pubDate", "published", "updated")),
               "source": f"RSS: {publisher}", "url": url, "mentions": 1,
               "publisher": publisher, "feed_categories": categories}
+        ev.update(choose_image(
+            _rss_image_candidates(item, raw_html), base_url=url,
+            publisher=publisher, headline=title, location=region))
         _finalise(ev, mentions=1)
         scope, _reason, why = editorial_scope(
             headline=title, summary=summary, category=category, country=country,
@@ -382,6 +488,57 @@ def extract_article_title(page_html: str) -> str:
             if text and not is_truncated_headline(text):
                 return text
     return ""
+
+def _meta_content(page_html: str, key: str) -> str:
+    patterns = [
+        rf'<meta[^>]+(?:property|name)=["\']{re.escape(key)}["\'][^>]+content=["\']([^"\']+)["\']',
+        rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']{re.escape(key)}["\']',
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, page_html or "", re.I | re.S)
+        if m:
+            return html_lib.unescape(m.group(1).replace("\\/", "/")).strip()
+    return ""
+
+def extract_article_image(page_html: str, base_url: str = "",
+                          publisher: str = "", headline: str = "",
+                          location: str = "") -> dict:
+    """Best report image from og/twitter/JSON-LD metadata, validated."""
+    candidates = []
+    og_url = _meta_content(page_html, "og:image") or _meta_content(page_html, "og:image:url")
+    if og_url:
+        candidates.append({
+            "url": og_url, "source": "og:image",
+            "alt": _meta_content(page_html, "og:image:alt"),
+            "width": _meta_content(page_html, "og:image:width"),
+            "height": _meta_content(page_html, "og:image:height"),
+        })
+    twitter_url = (_meta_content(page_html, "twitter:image")
+                   or _meta_content(page_html, "twitter:image:src"))
+    if twitter_url:
+        candidates.append({
+            "url": twitter_url, "source": "twitter:image",
+            "alt": _meta_content(page_html, "twitter:image:alt"),
+        })
+    # JSON-LD image: string, list, or ImageObject with url/width/height.
+    for match in re.finditer(r'"image"\s*:\s*(\[[^\]]{0,1200}\]|"[^"]+"|\{[^}]{0,800}\})',
+                             page_html or "", re.I | re.S):
+        blob = match.group(1)
+        urls = re.findall(r'"(?:url|contentUrl)"\s*:\s*"([^"]+)"', blob)
+        if not urls and blob.startswith('"'):
+            urls = [blob.strip('"')]
+        width = re.search(r'"width"\s*:\s*"?(\d+)', blob)
+        height = re.search(r'"height"\s*:\s*"?(\d+)', blob)
+        caption = re.search(r'"caption"\s*:\s*"([^"]{8,240})"', blob)
+        for url in urls[:4]:
+            candidates.append({
+                "url": url.replace("\\/", "/"), "source": "json-ld",
+                "width": width.group(1) if width else "",
+                "height": height.group(1) if height else "",
+                "caption": caption.group(1) if caption else "",
+            })
+    return choose_image(candidates, base_url=base_url, publisher=publisher,
+                        headline=headline, location=location)
 
 def robots_allows(robots_text: str, path: str, agent: str = "CatalystRadar") -> bool:
     """Small robots.txt check for our agent / wildcard groups."""
@@ -444,7 +601,7 @@ async def _fetch_capped(client: httpx.AsyncClient, url: str, cap: int = 300_000)
         return b"".join(chunks)[:cap].decode("utf-8", errors="replace")
 
 async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
-                            *, max_articles: int = 8) -> list[dict]:
+                            *, max_articles: int = 14) -> list[dict]:
     """Add article metadata details to main-briefing candidates.
 
     RSS descriptions are the fallback.  Article pages are fetched only when
@@ -454,11 +611,20 @@ async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
     cache = _load_article_cache()
     robots_cache: dict[str, str] = {}
     fetched = 0
-    for ev in events:
+    # Main-briefing stories first, then World Watch; within each, stories
+    # missing an image or with thin copy get the enrichment budget.
+    def _priority(ev):
+        scope_rank = {"main": 0, "world": 1}.get(ev.get("briefing_scope"), 2)
+        return (scope_rank, bool(ev.get("image_url")),
+                -float(ev.get("rank_score") or 0))
+    for ev in sorted(events, key=_priority):
         if fetched >= max_articles:
             break
         truncated = is_truncated_headline(ev.get("title", ""))
-        if not truncated and (ev.get("briefing_scope") != "main" or len(ev.get("summary", "")) >= 260):
+        thin_main = ev.get("briefing_scope") == "main" and len(ev.get("summary", "")) < 260
+        needs_image = (not ev.get("image_url")
+                       and ev.get("briefing_scope") in {"main", "world"})
+        if not (truncated or thin_main or needs_image):
             continue
         url = ev.get("url", "")
         parsed = urlparse(url)
@@ -467,9 +633,13 @@ async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
         cached = cache.get(url)
         description = ""
         article_title = ""
-        if cached and time.time() - float(cached.get("fetched_at", 0)) < 7 * 86400:
+        article_image: dict = {}
+        cache_fresh = bool(cached and time.time() - float(cached.get("fetched_at", 0)) < 7 * 86400)
+        # Old cache entries predate image capture; refetch once for images.
+        if cache_fresh and ("image" in cached or not needs_image):
             description = cached.get("description", "")
             article_title = cached.get("title", "")
+            article_image = cached.get("image") or {}
         else:
             try:
                 origin = f"{parsed.scheme}://{parsed.netloc}"
@@ -484,11 +654,31 @@ async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
                 fetched += 1
                 description = extract_article_description(page)
                 article_title = extract_article_title(page)
+                article_image = extract_article_image(
+                    page, base_url=url,
+                    publisher=ev.get("publisher") or publisher_name(url),
+                    headline=ev.get("title", ""), location=ev.get("region", ""))
                 cache[url] = {"description": description, "title": article_title,
-                              "fetched_at": time.time()}
+                              "image": article_image, "fetched_at": time.time()}
                 await asyncio.sleep(0.2)  # polite, sequential fetching
             except Exception:
                 continue  # enrichment failure never loses the RSS item
+        if article_image.get("image_url"):
+            best = choose_image(
+                [{"url": ev.get("image_url", ""), "source": "media:content",
+                  "credit": ev.get("image_source", ""), "alt": ev.get("image_alt", ""),
+                  "caption": ev.get("image_caption", ""),
+                  "width": ev.get("image_width"), "height": ev.get("image_height")},
+                 {"url": article_image["image_url"], "source": "og:image",
+                  "credit": article_image.get("image_source", ""),
+                  "alt": article_image.get("image_alt", ""),
+                  "caption": article_image.get("image_caption", ""),
+                  "width": article_image.get("image_width"),
+                  "height": article_image.get("image_height")}],
+                publisher=ev.get("publisher") or publisher_name(url),
+                headline=ev.get("title", ""), location=ev.get("region", ""))
+            if best.get("image_url"):
+                ev.update(best)
         if truncated:
             repaired = repair_headline(ev["title"], description or ev.get("summary", ""),
                                        candidates=[article_title, headline_from_url(url)])

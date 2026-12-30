@@ -14,9 +14,15 @@
    - Nigerian publisher RSS (Premium Times, Punch, Vanguard, Daily Post,
      Channels TV, BusinessDay, ThisDay, Nairametrics), Al Jazeera/BBC/Guardian RSS,
      GDELT 2.0 15-minute export files, USGS GeoJSON, NASA EONET JSON.
-   - RSS descriptions are the factual base. Thin main-briefing items may be
-     enriched from article-page metadata only: robots-aware, sequential,
-     byte-capped, seven-day disk cache, short attributed detail.
+   - RSS descriptions are the factual base. Thin main-briefing items and
+     stories missing a report image may be enriched from article-page
+     metadata only: robots-aware, sequential, byte-capped, seven-day disk
+     cache, short attributed detail.
+   - Report images (`backend/app/images.py`): RSS media:content/thumbnail,
+     enclosures, embedded img/srcset, then og:image/twitter:image/JSON-LD.
+     Validated (no logos/pixels/tiny thumbs), deduplicated, best rendition
+     wins on merge. Only metadata is stored; images remain publisher-hosted
+     and lazy-loaded, with a branded signal fallback in the frontend.
    - Parsers are pure functions (unit-tested without network); fetchers are
      thin. Per-source failure isolation: one source down never blocks others,
      and every run is recorded in `ingestion_runs` for the data-health page.

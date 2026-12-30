@@ -47,10 +47,16 @@ no manual posting.
 | USGS | Official earthquake feed | Polled each round |
 | NASA EONET | Official natural events | Polled each round |
 
-RSS descriptions provide factual detail. For main-briefing candidates with
-thin descriptions, article-page metadata may be fetched sequentially,
-robots-aware, byte-capped and cached for seven days; only short attributed
-metadata detail is used. Opinion, lifestyle, entertainment, campaign noise
+RSS descriptions provide factual detail. Report images come from RSS
+media/enclosure tags and embedded images, or article `og:image` /
+`twitter:image` / JSON-LD metadata during enrichment. Images stay
+publisher-hosted (metadata + credit stored, lazy-loaded in the browser);
+logos, tracking pixels and tiny thumbnails are rejected, and stories
+without a usable image get a branded Catalyst Radar signal visual.
+For main-briefing candidates with thin descriptions or no image,
+article-page metadata may be fetched sequentially, robots-aware,
+byte-capped and cached for seven days; only short attributed metadata
+detail is used. `scripts/backfill_images.py` backfills older rows. Opinion, lifestyle, entertainment, campaign noise
 and routine distant earthquakes are excluded from the main briefing. Similar
 stories from different publishers are merged and shown with publisher names
 and count, so corroboration is visible. If every source fails and the store is empty, clearly
