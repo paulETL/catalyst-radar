@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 240" role="img" aria-label="Catalyst Radar logo concept"><rect width="820" height="240" fill="#04070D"/><g><title id="t">Catalyst Radar — soaring eagle</title><desc id="d">A soaring eagle over a globe with radar arcs.</desc>
+<circle cx="120" cy="160" r="60" fill="#0A1626"/><circle cx="120" cy="160" r="60" fill="none" stroke="#40C4FF" stroke-width="5"/>
+<ellipse cx="120" cy="160" rx="26" ry="60" fill="none" stroke="#40C4FF" stroke-opacity=".55" stroke-width="4"/>
+<path d="M62 142h116M62 180h116" stroke="#40C4FF" stroke-opacity=".4" stroke-width="4" stroke-linecap="round"/>
+<path d="M38 70a96 96 0 0 1 48-40M202 70a96 96 0 0 0-48-40" fill="none" stroke="#34D399" stroke-width="6" stroke-linecap="round"/>
+<path fill="#EAF6FF" d="M112 98 24 52l22 38-24-6 38 34-24-2 52 30z"/>
+<path fill="#EAF6FF" d="M128 98l88-46-22 38 24-6-38 34 24-2-52 30z"/>
+<path fill="#EAF6FF" d="M102 92q18-16 36 0l-5 62-13 16-13-16z"/>
+<path fill="#EAF6FF" d="M94 154h52l12 34-38-14-38 14z"/>
+<path fill="#EAF6FF" d="M98 52h44l8 28-30 26-30-26z"/><path fill="#FACC15" d="M106 80h28l-14 30z"/><path d="M100 68l16 6M140 68l-16 6" stroke="#04070D" stroke-width="6" stroke-linecap="round"/><path d="M104 118l16 14 16-14" fill="none" stroke="#0A1626" stroke-opacity=".35" stroke-width="6" stroke-linecap="round"/>
+</g><text x="272" y="104" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="800" letter-spacing="3" fill="#EAF6FF">CATALYST</text><text x="274" y="158" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="800" letter-spacing="14" fill="#40C4FF">RADAR</text><text x="276" y="196" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" letter-spacing="4" fill="#8FB0C9">THE WATCHDOG OVER THE WORLD</text></svg>

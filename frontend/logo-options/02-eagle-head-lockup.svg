@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 240" role="img" aria-label="Catalyst Radar logo concept"><rect width="820" height="240" fill="#04070D"/><g><title id="t">Catalyst Radar — eagle head</title><desc id="d">A minimal eagle head in negative space inside a radar ring.</desc>
+<circle cx="120" cy="120" r="104" fill="#0A1626"/>
+<path d="M120 16a104 104 0 1 1-74 30" fill="none" stroke="#40C4FF" stroke-width="7" stroke-linecap="round"/>
+<path d="M196 42a104 104 0 0 1 24 48" fill="none" stroke="#34D399" stroke-width="7" stroke-linecap="round"/>
+<path fill="#EAF6FF" d="M72 196V116c0-38 24-68 62-72l34 24-28 14c14 8 20 22 16 38l24 18-38 6 18 24-42-8-12 36z"/>
+<path fill="#FACC15" d="M138 80l62 18-34 10 10 18-28-16z"/>
+<path d="M96 92l38-14" stroke="#04070D" stroke-width="9" stroke-linecap="round"/>
+<circle cx="116" cy="102" r="9" fill="#04070D"/>
+<circle cx="119" cy="99" r="3" fill="#FACC15"/>
+<path d="M84 150l34 10M88 172l30 8" stroke="#0A1626" stroke-opacity=".35" stroke-width="7" stroke-linecap="round"/>
+</g><text x="272" y="104" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="800" letter-spacing="3" fill="#EAF6FF">CATALYST</text><text x="274" y="158" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="800" letter-spacing="14" fill="#40C4FF">RADAR</text><text x="276" y="196" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" letter-spacing="4" fill="#8FB0C9">THE WATCHFUL EYE</text></svg>

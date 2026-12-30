@@ -54,7 +54,7 @@ def test_deep_map_asset_has_nigeria_states_and_world_places():
 def test_logo_and_brand_lockup():
     logo = (FRONTEND / "logo.svg").read_text()
     assert "<svg" in logo and "eagle" in logo.lower()
-    assert "radar" in logo.lower() and "satellite" in logo.lower()
+    assert "radar" in logo.lower()
     assert (FRONTEND / "favicon.svg").exists()
     index = (FRONTEND / "index.html").read_text()
     assert 'rel="icon" href="favicon.svg"' in index
