@@ -55,7 +55,7 @@ def test_old_event_presentation_is_plain_english():
     assert e["country_label"] == "Nigeria"
     assert "event code" not in e["plain_summary"] and "tone" not in e["plain_summary"]
     assert "Premium Times reports" in e["plain_summary"]
-    assert e["status_label"] == "Reported, not yet confirmed"
+    assert e["status_label"] in {"One outlet reports", "Developing"}
     assert e["impact_label"] == "very high"
     assert e["assessment"]["nigeria_impact"]["label"] == "very high"
     assert "transmission" not in e["why_nigeria"]
@@ -125,4 +125,4 @@ def test_foreign_article_geocoded_only_to_nigeria_is_not_close_to_home():
         affected_sectors=[]))
     assert e["location_label"] == "Location unclear"
     assert e["nigeria_impact"] <= 4.5
-    assert "close to home" not in e["why_nigeria"]
+    assert e["briefing_scope"] == "exclude"

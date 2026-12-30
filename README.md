@@ -12,11 +12,13 @@ no manual posting.
 ## What v1 does
 
 - **Editorial briefing** — masthead, lead signal, ranked briefing list and
-  Nigeria exposure rail. Ordered by importance for Nigeria, seriousness and
-  support, decayed over 72 hours. Recency alone never tops the briefing.
-- **Story detail** — plain-English summary, what we know, what is not
-  confirmed, why Nigeria should care, what to watch next, timeline and
-  publisher source links. Reported is never dressed up as confirmed.
+  Nigeria exposure rail. Only stories with a concrete Nigeria consequence
+  enter the main briefing; routine distant hazards and low-impact world
+  items are separated into World Watch or excluded.
+- **Story detail** — reported facts first, publisher strength (official
+  record / multiple outlets / one outlet / developing), specific Nigeria
+  consequence, specific details still to check, what to watch next, timeline
+  and publisher links.
 - **Nigeria Impact** — sector exposure (fuel/energy, FX, food, shipping,
   security, weather, policy, travel) with calm/watch/elevated/critical status.
 - **Map** — lightweight canvas plot, no map tiles or API key.
@@ -30,24 +32,28 @@ no manual posting.
 
 | Source | Type | Cadence |
 |---|---|---|
-| GDELT 2.0 | Media-derived global events | 15-minute files |
-| USGS | Official earthquake feed (M4.5+, past day) | Polled each round |
+| Nigerian publisher RSS | Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay, Nairametrics | Every 15 minutes |
+| Al Jazeera RSS | Global reporting, filtered to high-transmission stories | Every 15 minutes |
+| GDELT 2.0 | Media-derived global event signals | 15-minute files |
+| USGS | Official earthquake feed | Polled each round |
 | NASA EONET | Official natural events | Polled each round |
 
-News events are filtered hard before storage: Nigeria-relevant stories plus
-high-mention major/conflict events only. The server never stores the raw
-global firehose. Several coded rows from the same article are grouped into
-one story with a readable headline taken from the article link, so the
-briefing never repeats one report as fight / assault / force posture. If every source fails and the store is empty, clearly
+RSS descriptions provide factual detail. For main-briefing candidates with
+thin descriptions, article-page metadata may be fetched sequentially,
+robots-aware, byte-capped and cached for seven days; only short attributed
+metadata detail is used. Opinion, lifestyle, entertainment, campaign noise
+and routine distant earthquakes are excluded from the main briefing. Similar
+stories from different publishers are merged and shown with publisher names
+and count, so corroboration is visible. If every source fails and the store is empty, clearly
 labelled demo seed events load so the product is never a blank page.
 
 ## Architecture
 
 ```
-GDELT / USGS / NASA EONET
+Nigerian RSS / Al Jazeera / GDELT / USGS / NASA EONET
         │  (systemd timer, every 15 min; one source failing never blocks others)
         ▼
-Ingestion ──► filter ──► dedupe/cluster ──► rule-based scoring
+Ingestion ──► editorial gate ──► corroboration merge ──► impact engine
         │                                      severity · confidence · Nigeria impact
         ▼
 SQLite (operational store) ──► FastAPI ──► Cloudflare Pages frontend
@@ -124,4 +130,6 @@ cd backend && ../.venv/bin/python -m app.parquet_export
 - News-derived stories reflect reporting, not ground truth. Duplicate and
   syndicated stories are grouped, not counted as independent confirmation.
 - Scores prioritise attention; they do not forecast prices or outcomes.
-- One weak source is shown as low confidence, never as confirmed fact.
+- One outlet is labelled as one outlet reporting; multiple independent
+  outlets and official records rank higher. Specific unknowns are named per
+  story instead of a blanket uncertainty warning.

@@ -2,7 +2,8 @@ from __future__ import annotations
 import hashlib, json, re, sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from .presentation import SECTOR_LABELS, merge_presented, present_event, story_identity
+from .editorial import briefing_order
+from .presentation import SECTOR_LABELS, _same_story, merge_presented, present_event, story_identity
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -80,6 +81,16 @@ class Store:
                     (ev["title"], ev["category"])):
                 if str(cand["occurred_at"])[:10] == str(ev["occurred_at"])[:10]:
                     row = cand; key = cand["cluster_key"]; break
+        if row is None:
+            # Cross-publisher corroboration: similar headline, same story.
+            for cand in self.conn.execute(
+                    "SELECT * FROM events WHERE category=? AND occurred_at >= datetime(?, '-3 days') "
+                    "AND occurred_at <= datetime(?, '+3 days') ORDER BY rank_score DESC LIMIT 100",
+                    (ev["category"], ev["occurred_at"], ev["occurred_at"])):
+                raw = self._raw(cand)
+                if _same_story({**ev, "headline": ev["title"], "location_label": ev.get("region", "")},
+                               {**raw, "headline": raw["title"], "location_label": raw.get("region", "")}):
+                    row = cand; key = cand["cluster_key"]; break
         if row is None and ev.get("url"):
             # Older rows were keyed by coded title; merge into the same article.
             for cand in self.conn.execute(
@@ -88,7 +99,7 @@ class Store:
                 if story_identity(self._raw(cand)) == story_identity(ev):
                     row = cand; key = cand["cluster_key"]; break
         ts = now_iso()
-        src = {"name": ev["source"], "url": ev.get("url", ""), "seen_at": ts}
+        src = {"name": ev["source"], "url": ev.get("url", ""), "seen_at": ts, "publisher": ev.get("publisher", "")}
         if row is None:
             eid = hashlib.sha256(key.encode()).hexdigest()[:16]
             self.conn.execute(
@@ -116,23 +127,26 @@ class Store:
         label = "high" if new_conf >= 0.75 else "medium" if new_conf >= 0.5 else "low"
         # Prefer the readable headline/summary and a specific category.
         title = ev["title"] if len(ev["title"]) >= len(row["title"]) else row["title"]
-        summary = ev.get("summary", "") or row["summary"]
+        summary = ev.get("summary", "") if len(ev.get("summary", "")) > len(row["summary"] or "") else row["summary"]
         category = ev["category"] if row["category"] in ("world", "politics") else row["category"]
         sectors = sorted(set(json.loads(row["sectors_json"])) | set(ev.get("affected_sectors", [])))
         self.conn.execute(
             """UPDATE events SET title=?, summary=?, category=?, last_seen_at=?, source_count=?,
                mentions=mentions+?, severity=MAX(severity,?), nigeria_impact=MAX(nigeria_impact,?),
                rank_score=MAX(rank_score,?), confidence=?, confidence_label=?,
-               sources_json=?, sectors_json=?, timeline_json=?
+               sources_json=?, sectors_json=?, timeline_json=?, why_it_matters=?, watch_next=?
                WHERE cluster_key=?""",
             (title, summary, category, ts, len(sources), ev.get("mentions", 1),
              ev["severity"], ev["nigeria_impact"], ev.get("rank_score", 0),
              round(new_conf, 2), label,
-             json.dumps(sources[-20:]), json.dumps(sectors), json.dumps(timeline[-30:]), key))
+             json.dumps(sources[-20:]), json.dumps(sectors), json.dumps(timeline[-30:]),
+             ev.get("why_it_matters", "") or row["why_it_matters"],
+             ev.get("watch_next", "") or row["watch_next"], key))
         self.conn.commit(); return False
 
     def query_events(self, *, q="", category="", country="", min_impact=0.0,
-                     min_severity=0.0, hours=168, limit=50, offset=0, sort="rank") -> list[dict]:
+                     min_severity=0.0, hours=168, limit=50, offset=0, sort="rank",
+                     scope="main") -> list[dict]:
         where, args = ["occurred_at >= datetime('now', ?)"], [f"-{int(hours)} hours"]
         if category: where.append("category=?"); args.append(category)
         if min_impact: where.append("nigeria_impact>=?"); args.append(min_impact)
@@ -141,7 +155,7 @@ class Store:
                  "recent": "occurred_at DESC", "severity": "severity DESC"}.get(sort, "rank_score DESC")
         # Fetch extra rows: duplicates merge at read time and search matches
         # the plain-English headline, which old coded titles do not contain.
-        fetch = max(limit + offset, 50) * 4
+        fetch = min(max(limit + offset, 50) * 8, 1200)
         rows = self.conn.execute(
             f"SELECT * FROM events WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?",
             (*args, fetch)).fetchall()
@@ -156,21 +170,41 @@ class Store:
             needle = country.lower()
             events = [e for e in events if needle in e["country_label"].lower()
                       or needle in e["location_label"].lower()]
+        if scope in {"main", "world"}:
+            events = [e for e in events if e.get("briefing_scope") == scope]
+        elif scope == "briefing":
+            events = [e for e in events if e.get("briefing_scope") in {"main", "world"}]
+        # Editorial rank is computed at read time (corroboration + calibration).
+        if sort == "rank":
+            events.sort(key=lambda e: float(e.get("rank_score") or 0), reverse=True)
+            if scope == "main" and not q and not category and not country:
+                events = briefing_order(events, top_n=12)
+        elif sort == "impact":
+            events.sort(key=lambda e: (float(e.get("nigeria_impact") or 0),
+                                       float(e.get("severity") or 0)), reverse=True)
+        elif sort == "recent":
+            events.sort(key=lambda e: str(e.get("occurred_at", "")), reverse=True)
+        elif sort == "severity":
+            events.sort(key=lambda e: float(e.get("severity") or 0), reverse=True)
         return events[offset:offset + limit]
 
     def get_event(self, eid: str) -> dict | None:
         r = self.conn.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
         if not r: return None
-        identity = story_identity(self._raw(r))
+        raw = self._raw(r)
         siblings = [self._raw(x) for x in self.conn.execute(
-            "SELECT * FROM events WHERE occurred_at >= datetime(?, '-2 days') "
-            "AND occurred_at <= datetime(?, '+2 days') ORDER BY rank_score DESC LIMIT 200",
+            "SELECT * FROM events WHERE occurred_at >= datetime(?, '-3 days') "
+            "AND occurred_at <= datetime(?, '+3 days') ORDER BY rank_score DESC LIMIT 500",
             (r["occurred_at"], r["occurred_at"]))]
-        same = [x for x in siblings if story_identity(x) == identity] or [self._raw(r)]
-        ev = merge_presented(same)[0]
-        related = [x for x in siblings
-                   if x["category"] == ev["category"] and story_identity(x) != identity]
-        ev["related"] = merge_presented(related)[:5]
+        merged = merge_presented(siblings)
+        raw_urls = {s.get("url") for s in raw.get("sources", []) if s.get("url")}
+        ev = next((e for e in merged if e["id"] == eid or
+                   raw_urls & {s.get("url") for s in e["sources"]}), None)
+        if ev is None:
+            ev = merge_presented([raw])[0]
+        ev["related"] = [e for e in merged
+                         if e["id"] != ev["id"] and e["category"] == ev["category"]
+                         and e.get("briefing_scope") == "main"][:5]
         return ev
 
     def map_points(self, hours=168, min_impact=0.0) -> list[dict]:
@@ -179,11 +213,14 @@ class Store:
                AND occurred_at >= datetime('now', ?) AND nigeria_impact>=?
                ORDER BY rank_score DESC LIMIT 1000""", (f"-{int(hours)} hours", min_impact)).fetchall()
         points = []
-        for e in merge_presented([self._raw(r) for r in rows])[:500]:
+        merged = [e for e in merge_presented([self._raw(r) for r in rows])
+                  if e.get("briefing_scope") == "main"]
+        merged.sort(key=lambda e: float(e.get("rank_score") or 0), reverse=True)
+        for e in merged[:500]:
             points.append({k: e.get(k) for k in (
                 "id", "headline", "title", "category", "category_label", "country_label",
                 "location_label", "latitude", "longitude", "severity", "severity_label",
-                "nigeria_impact", "impact_label", "occurred_at", "status_label")})
+                "nigeria_impact", "impact_label", "occurred_at", "status_label", "publisher_names", "publisher_count", "briefing_scope")})
         return points
 
     def impact_summary(self, hours=168) -> dict:

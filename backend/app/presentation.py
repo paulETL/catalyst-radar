@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import unquote, urlparse
 
+from .editorial import (calibrate_scores, editorial_scope, is_truncated_headline,
+                        repair_headline, specific_unknowns, specific_watch, specific_why)
 from .scoring import affected_sectors, categorize
 
 # GDELT uses FIPS-style codes (NI = Nigeria, LY = Libya); other feeds may use
@@ -67,7 +69,9 @@ PUBLISHERS = {
     "earthquake.usgs.gov": "USGS", "usgs.gov": "USGS",
     "eonet.gsfc.nasa.gov": "NASA EONET", "nasa.gov": "NASA",
     "popsci.com": "Popular Science", "popularmechanics.com": "Popular Mechanics",
-    "cdispatch.com": "Columbus Dispatch",
+    "cdispatch.com": "Columbus Dispatch", "businessday.ng": "BusinessDay",
+    "nairametrics.com": "Nairametrics", "dailytrust.com": "Daily Trust", "guardian.ng": "Guardian Nigeria",
+    "dailypost.ng": "Daily Post",
 }
 
 ACRONYMS = {
@@ -196,6 +200,10 @@ def headline_from_url(url: str = "") -> str:
             out.append("can't")
         elif low == "dont":
             out.append("don't")
+        elif low == "didnt":
+            out.append("didn't")
+        elif low == "endsars":
+            out.append("EndSARS")
         elif idx == 0:
             out.append(word[:1].upper() + word[1:])
         else:
@@ -246,6 +254,13 @@ def readable_title(event: dict) -> str:
     # Earthquake titles: M6.0 -> Magnitude 6.0, em dash -> near.
     title = re.sub(r"^M(\d+(?:\.\d+)?) earthquake\s*[—-]\s*", r"Magnitude \1 earthquake near ", title)
     title = re.sub(r"^Demo:\s*", "", title)
+    if is_truncated_headline(title):
+        repaired = repair_headline(
+            title, event.get("summary", ""),
+            candidates=[headline_from_url(url)])
+        # Keep the incomplete text only as an internal marker; editorial
+        # scope excludes it from the main briefing when repair is unsafe.
+        return repaired or title
     return title
 
 
@@ -272,53 +287,56 @@ def _sector_phrase(sectors: list[str]) -> str:
     return ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
+
 def plain_why(event: dict, country: str, sectors: list[str]) -> str:
-    impact = float(event.get("nigeria_impact") or 0)
-    category = event.get("category", "world")
-    phrase = _sector_phrase(sectors)
-    if country == "Nigeria" or impact >= 8.5:
-        return (f"This is close to home. It could affect {phrase} in Nigeria, "
-                "so it is worth following closely.")
-    if impact >= 7:
-        return (f"Nigeria could feel this through {phrase}. "
-                "The effect depends on whether the situation grows or settles.")
-    if impact >= 4.5:
-        return (f"There is no direct hit to Nigeria yet, but {phrase} could be "
-                "affected if this escalates or lasts.")
-    if category == "disaster":
-        return ("No direct effect on Nigeria is expected from what is known so far. "
-                "It is being tracked in case the damage or knock-on effects grow.")
-    return ("No direct effect on Nigeria is clear yet. It is on the radar in case "
-            f"it begins to affect {phrase}.")
+    return specific_why(headline=event.get("headline") or event.get("title", ""),
+                        summary=event.get("summary", ""), category=event.get("category", "world"),
+                        country=country, location=event.get("region", "")) or (
+        "World Watch item: no direct Nigeria consequence has been established, "
+        "so it is kept out of the main briefing.")
 
 
 def plain_watch(event: dict) -> str:
-    table = {
-        "energy": "Watch fuel prices, supply news and any official Nigerian response over the next few days.",
-        "economy": "Watch the naira, prices in markets and any statement from the Central Bank or government.",
-        "conflict": "Watch for official confirmation, casualty figures that can be verified, and whether violence spreads to nearby communities.",
-        "disaster": "Watch for confirmed damage, people displaced, aid efforts and any second hazard such as flooding or aftershocks.",
-        "health": "Watch confirmed case numbers, where the illness spreads next, and guidance from health officials.",
-        "politics": "Watch what officials decide, whether protests or strikes grow, and how markets and the public react.",
-        "transport": "Watch whether routes reopen, freight costs change, and Nigerian ports or airports feel delays.",
-        "food": "Watch food prices, harvest news and whether imports become harder or more expensive.",
-        "technology": "Watch whether services are restored and whether Nigerian users or providers are affected.",
-    }
-    return table.get(event.get("category", "world"),
-                     "Watch for stronger confirmation, new official information and any clear effect on Nigeria.")
+    return specific_watch(headline=event.get("headline") or event.get("title", ""),
+                          summary=event.get("summary", ""),
+                          category=event.get("category", "world"),
+                          location=event.get("region", ""))
 
 
-def status_for(event: dict) -> tuple[str, str]:
+def _publisher_names(sources: list[dict]) -> list[str]:
+    names = []
+    for source in sources:
+        name = source.get("publisher") or publisher_name(source.get("url", ""), source.get("name", ""))
+        # Feed machinery is not a publisher; GDELT/RSS labels do not corroborate.
+        if name and name.upper() not in {"GDELT", "RSS", "SOURCE"} and name not in names:
+            names.append(name)
+    return names
+
+
+def status_for(event: dict, publisher_names: list[str] | None = None) -> tuple[str, str]:
     sources = event.get("sources") or []
-    names = " ".join(str(s.get("name", "")) for s in sources).lower()
+    names = publisher_names if publisher_names is not None else _publisher_names(sources)
+    feed_names = " ".join(str(s.get("name", "")) for s in sources).lower()
     source = str(event.get("source", "")).lower()
+    official = any(n in {"USGS", "NASA EONET", "NASA"} for n in names) or         "usgs" in feed_names + source or "nasa" in feed_names + source
     if event.get("is_demo"):
-        return "Demo example", "This is an example shown only because live data could not be loaded."
-    if "usgs" in names + source or "nasa" in names + source:
-        return "Officially recorded", "This comes from an official monitoring feed, so the basic event is well supported. Damage and human impact may still be unclear."
-    if float(event.get("confidence") or 0) >= 0.75 and int(event.get("source_count") or 1) > 1:
-        return "Widely reported", "Several reports point the same way, but details can still change as officials and reporters verify them."
-    return "Reported, not yet confirmed", "This is based on news reporting picked up by the radar. Treat details as provisional until stronger confirmation arrives."
+        return "Demo example", "Example shown only because live reporting could not be loaded."
+    if official:
+        return "Official record", "Recorded by an official monitoring feed. Local damage and human impact still need local reporting."
+    if len(names) >= 2:
+        return "Multiple outlets report", f"Reported by {', '.join(names[:4])}. Exact figures may still be revised."
+    # Developing is a freshness/seriousness label, not a doubt label.
+    try:
+        occurred = datetime.fromisoformat(str(event.get("occurred_at", "")).replace("Z", "+00:00"))
+        age_hours = (datetime.now(timezone.utc) - occurred).total_seconds() / 3600
+    except Exception:
+        age_hours = 999
+    if age_hours <= 12 and float(event.get("severity") or 0) >= 7:
+        who = names[0] if names else "One outlet"
+        return "Developing", f"{who} is reporting this now; numbers and responsibility are still being checked."
+    if len(names) == 1:
+        return "One outlet reports", f"Reported by {names[0]}. A second independent report or named official source would strengthen it."
+    return "One outlet reports", "Based on one news report so far; a second independent report would strengthen it."
 
 
 def present_event(event: dict) -> dict:
@@ -340,6 +358,8 @@ def present_event(event: dict) -> dict:
 
     country = country_name(e.get("country", ""))
     location = clean_location(e.get("region", ""), e.get("country", ""))
+    if e.get("location_uncertain") or location.lower().startswith("location unclear"):
+        location, country = "Location unclear", ""
     # If region was only a code, location falls back to the country name.
     headline = readable_title({**e, "sources": presented_sources})
     # Old coded rows often say "politics" for health/power stories because the
@@ -361,7 +381,8 @@ def present_event(event: dict) -> dict:
                      "ibadan", "enugu", "port harcourt", "naira", "boko haram")
     publisher0 = presented_sources[0]["publisher"] if presented_sources else ""
     nigerian_publishers = {"Premium Times", "Punch", "Vanguard", "ThisDay", "TheCable",
-                           "Daily Post", "Sahara Reporters", "Channels TV"}
+                           "Daily Post", "Sahara Reporters", "Channels TV",
+                           "BusinessDay", "Nairametrics", "Guardian Nigeria"}
     if (location == "Nigeria" and publisher0 not in nigerian_publishers
             and not any(t in headline.lower() for t in nigeria_terms)):
         e["nigeria_impact"] = min(float(e.get("nigeria_impact") or 0), 4.5)
@@ -369,13 +390,48 @@ def present_event(event: dict) -> dict:
         location = "Location unclear"
         country = ""
         e["location_uncertain"] = True
-    status, status_note = status_for(e)
+    publisher_names = _publisher_names(presented_sources)
+    publisher_count = len(publisher_names)
+    # Corroboration is independent publishers, not coded mentions of one article.
+    official = any(n in {"USGS", "NASA EONET", "NASA"} for n in publisher_names)
+    if official:
+        e["confidence"] = max(float(e.get("confidence") or 0), 0.92)
+    elif publisher_count >= 3:
+        e["confidence"] = max(float(e.get("confidence") or 0), 0.86)
+    elif publisher_count == 2:
+        e["confidence"] = max(float(e.get("confidence") or 0), 0.76)
+    elif publisher_count == 1:
+        e["confidence"] = min(max(float(e.get("confidence") or 0), 0.52), 0.68)
+    status, status_note = status_for({**e, "headline": headline}, publisher_names)
     if e.get("location_uncertain"):
-        status_note += " The feed placed this story in Nigeria, but the headline does not support that location, so treat the location as unclear."
-    publisher = presented_sources[0]["publisher"] if presented_sources else "the source"
+        status_note += " The feed placed this story in Nigeria, but the headline does not support that location."
+    publisher = publisher_names[0] if publisher_names else "the source"
     raw_summary = (e.get("summary") or "").strip()
+    # Guard against contaminated merged rows: e.g. a Kaduna ambush headline
+    # carrying a Lake Chad/Cameroon summary from another article.  A summary
+    # whose numbers or border geography contradict the headline/location is
+    # discarded rather than allowed to drive the Nigeria-impact line.
+    if raw_summary:
+        head_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", headline))
+        first_sentence = re.split(r"(?<=[.!?])\s+", raw_summary)[0]
+        summary_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", first_sentence))
+        border_pattern = r"\b(border|frontier|Lake Chad|Cameroon|Cameroonian)\b"
+        summary_border = bool(re.search(border_pattern, raw_summary, re.I))
+        headline_border = bool(re.search(border_pattern, f"{headline} {location}", re.I))
+        if (head_numbers and summary_numbers and not (head_numbers & summary_numbers)) or \
+                (summary_border and not headline_border):
+            raw_summary = ""
+    raw_summary = re.sub(r"\s*Details are provisional until stronger confirmation arrives\.?$", "", raw_summary)
+    raw_summary = re.sub(r"\s*The post .*? appeared first on .*?$", "", raw_summary, flags=re.I|re.S).strip()
+    raw_summary = re.sub(r"\s*Read More:.*$", "", raw_summary, flags=re.I|re.S).strip()
+    if len(raw_summary) > 340:
+        cut = raw_summary[:340]
+        raw_summary = cut[:cut.rfind(".") + 1] if "." in cut[180:] else cut.rsplit(" ", 1)[0] + "."
     if raw_summary and not JARGON.search(raw_summary) and not e.get("is_demo"):
         what = raw_summary
+        # A bare quote is not a summary; anchor it to the reported fact.
+        if what[:1] in {'"', "“"} and headline.lower() not in what.lower():
+            what = f"{headline}. {what}"
         # USGS summaries repeat the title; replace with a plain sentence.
         if re.match(r"^M\s*\d", what) or what.lower() in headline.lower():
             what = f"{publisher} recorded this event near {location}."
@@ -386,18 +442,42 @@ def present_event(event: dict) -> dict:
         if location not in ("Location not specified", "Location unclear") and location.lower() not in headline.lower():
             what += f" The reported location is {location}."
 
-    why = plain_why(e, country, sectors)
-    watch = plain_watch(e)
-    if status.startswith("Reported"):
-        unconfirmed = ("The full details are not yet confirmed. Numbers, responsibility and "
-                       "the exact scale may change as more reporting comes in.")
-    elif status == "Officially recorded":
-        unconfirmed = ("The event itself is recorded by an official feed. Casualties, damage "
-                       "and local impact may not be known yet.")
-    elif status == "Widely reported":
-        unconfirmed = "The broad picture is supported, but exact figures and responsibility may still be revised."
+    e["severity"], e["nigeria_impact"] = calibrate_scores(
+        headline=headline, summary=what, category=e.get("category", "world"),
+        severity=float(e.get("severity") or 0), nigeria_impact=float(e.get("nigeria_impact") or 0))
+    scope, scope_reason, editorial_why = editorial_scope(
+        headline=headline, summary=what, category=e.get("category", "world"),
+        country=country, location=location, publisher=publisher,
+        source=str(e.get("source", "")), severity=float(e.get("severity") or 0),
+        nigeria_impact=float(e.get("nigeria_impact") or 0), is_demo=bool(e.get("is_demo")))
+    if scope == "main":
+        why = editorial_why
+    elif scope == "world" and scope_reason.startswith("global"):
+        why = editorial_why
     else:
-        unconfirmed = "This is not a live report."
+        why = ("World Watch item: no direct Nigeria consequence has been established, "
+               "so it is kept out of the main briefing.")
+    watch = specific_watch(headline=headline, summary=what,
+                           category=e.get("category", "world"), location=location)
+    unconfirmed = specific_unknowns(headline=headline, category=e.get("category", "world"),
+                                    publisher_count=publisher_count, official=official)
+    if e.get("is_demo"):
+        unconfirmed = "This is an example, not a live report."
+    # Editorial rank: consequence first, corroboration helps, World Watch sinks.
+    try:
+        occurred_dt = datetime.fromisoformat(str(e.get("occurred_at", "")).replace("Z", "+00:00"))
+        age_h = max(0.0, (datetime.now(timezone.utc) - occurred_dt).total_seconds() / 3600)
+    except Exception:
+        age_h = 72.0
+    freshness = max(0.25, 1.0 - age_h / 96.0)
+    e["rank_score"] = round((float(e.get("nigeria_impact") or 0) * 0.52 +
+                             float(e.get("severity") or 0) * 0.30 +
+                             float(e.get("confidence") or 0) * 1.0 +
+                             min(publisher_count, 3) * 0.2) * freshness, 3)
+    if scope == "world":
+        e["rank_score"] = round(e["rank_score"] * 0.45, 3)
+    elif scope == "exclude":
+        e["rank_score"] = round(e["rank_score"] * 0.1, 3)
 
     impact = float(e.get("nigeria_impact") or 0)
     severity = float(e.get("severity") or 0)
@@ -427,12 +507,18 @@ def present_event(event: dict) -> dict:
             "severity": {"value": severity, "label": score_label(severity),
                          "meaning": "How serious the event itself appears to be, wherever it happened."},
             "confidence": {"value": confidence, "label": confidence_label(confidence),
-                           "meaning": "How well supported the report is so far. It is not a guarantee that every detail is correct."},
+                           "meaning": "Based on official records and independent publishers reporting the same story, not on repeated copies of one article."},
         },
         "impact_label": score_label(impact),
         "severity_label": score_label(severity),
         "confidence_label_plain": confidence_label(confidence),
-        "source_label": publisher,
+        "source_label": ", ".join(publisher_names[:3]) if publisher_names else publisher,
+        "publisher_names": publisher_names,
+        "publisher_count": publisher_count,
+        "reporting_label": status,
+        "briefing_scope": scope,
+        "briefing_reason": scope_reason,
+        "editorial_why": why,
     })
     # Timeline notes in plain English.
     timeline = []
@@ -474,50 +560,150 @@ def _parse_dt(value: str):
         return None
 
 
-def merge_presented(events: list[dict]) -> list[dict]:
-    """Merge duplicate stored rows (same article/story) into one briefing item.
 
-    This fixes already-deployed data at read time: three coded Lake Chad rows
-    from one Premium Times article become one event with combined sources,
-    timeline and the strongest assessment.
+_SIM_STOP = {"the","a","an","in","on","of","to","and","for","with","at","by","from",
+             "after","over","as","is","are","was","were","says","say","said",
+             "reported","reports","report","nigeria","nigerian","new","latest"}
+
+def _story_tokens(event: dict) -> set[str]:
+    text = f"{event.get('headline') or event.get('title','')} {event.get('location_label') or event.get('region','')}"
+    return {t for t in re.findall(r"[a-z0-9]+", text.lower())
+            if t not in _SIM_STOP and len(t) > 2}
+
+def _same_story(a: dict, b: dict) -> bool:
+    """Cross-publisher corroboration match.
+
+    Same article always matches.  Different publishers match when headlines
+    share a strong token core (including numbers/places) within 72 hours.
+    Distinct earthquakes with different magnitudes never merge.
     """
-    merged: dict[str, dict] = {}
-    order: list[str] = []
-    for raw in events:
-        e = present_event(raw)
-        key = story_identity(raw)
-        if key not in merged:
-            merged[key] = e
-            order.append(key)
-            continue
-        cur = merged[key]
-        # Keep the clearer headline / earlier first-seen, strongest scores.
-        if len(e["headline"]) > len(cur["headline"]) and not _is_generic_title(e["headline"]):
-            cur["headline"] = cur["title"] = e["headline"]
-            cur["plain_summary"] = cur["summary"] = cur["what_happened"] = e["plain_summary"]
-        for field in ("severity", "nigeria_impact", "rank_score", "confidence"):
-            if float(e.get(field) or 0) > float(cur.get(field) or 0):
-                cur[field] = e[field]
-        cur["mentions"] = int(cur.get("mentions") or 0) + int(e.get("mentions") or 0)
-        seen_urls = {s.get("url") for s in cur["sources"]}
-        for s in e["sources"]:
-            if s.get("url") not in seen_urls:
-                cur["sources"].append(s); seen_urls.add(s.get("url"))
-        cur["source_count"] = max(len(cur["sources"]), int(cur.get("source_count") or 1))
-        notes = {(t.get("at"), t.get("note")) for t in cur["timeline"]}
-        for t in e["timeline"]:
-            if (t.get("at"), t.get("note")) not in notes:
-                cur["timeline"].append(t)
-        cur["timeline"].sort(key=lambda t: str(t.get("at", "")))
-        for field in ("first_seen_at", "occurred_at"):
-            if str(e.get(field, "")) < str(cur.get(field, "")):
-                cur[field] = e[field]
-        if str(e.get("last_seen_at", "")) > str(cur.get("last_seen_at", "")):
-            cur["last_seen_at"] = e["last_seen_at"]
-        # Re-derive assessment labels after taking strongest scores.
+    if story_identity(a) == story_identity(b):
+        return True
+    da, db = _parse_dt(a.get("occurred_at", "")), _parse_dt(b.get("occurred_at", ""))
+    if da and db and abs((da - db).total_seconds()) > 72 * 3600:
+        return False
+    ha = (a.get("headline") or a.get("title", "")).lower()
+    hb = (b.get("headline") or b.get("title", "")).lower()
+    if "earthquake" in ha and "earthquake" in hb:
+        ma = re.search(r"magnitude\s+(\d+(?:\.\d+)?)", ha)
+        mb = re.search(r"magnitude\s+(\d+(?:\.\d+)?)", hb)
+        if ma and mb and ma.group(1) != mb.group(1):
+            return False
+    ta, tb = _story_tokens(a), _story_tokens(b)
+    if not ta or not tb:
+        return False
+    shared = ta & tb
+    jaccard = len(shared) / len(ta | tb)
+    containment = len(shared) / min(len(ta), len(tb))
+    numbers_a = {t for t in ta if any(c.isdigit() for c in t)}
+    numbers_b = {t for t in tb if any(c.isdigit() for c in t)}
+    if numbers_a and numbers_b and not (numbers_a & numbers_b) and jaccard < 0.65:
+        return False
+    # Named-entity corroboration: XEJet+Owerri, Seyi+Vibez+concert.
+    # Institutions/topics alone (INEC, budget, election) never merge stories,
+    # and different headline numbers or different Nigerian states block it.
+    if numbers_a and numbers_b and not (numbers_a & numbers_b):
+        return False
+    states = {"benue","nasarawa","kebbi","kaduna","kano","lagos","abuja","plateau",
+              "bauchi","borno","katsina","sokoto","jigawa","zamfara","taraba"}
+    states_a, states_b = ta & states, tb & states
+    if states_a and states_b and not (states_a & states_b):
+        return False
+    generic = {"nigeria","lagos","abuja","crash","deaths","attack","election",
+               "government","police","court","budget","fever","outage","inec",
+               "pvc","governor","signs","billion","appeal","presidential",
+               "collection","deadline","extends","2027","concert","fatal"}
+    def entities(event):
+        text = f"{event.get('headline') or event.get('title','')} {event.get('plain_summary') or event.get('summary','')}"
+        words = re.findall(r"\b[A-Z][A-Za-z0-9]{2,}\b|\b[A-Z]{2,}\b", text)
+        return {w.lower() for w in words if w.lower() not in generic}
+    shared_entities = entities(a) & entities(b)
+    distinctive = {t for t in shared if t not in generic and len(t) >= 4}
+    if len(shared_entities) >= 2 and len(shared) >= 3:
+        return True
+    # Same place + same event type within 72h (Owerri crash reports).
+    place_tokens = {"owerri","lagos","abuja","kaduna","benue","jos","kano"}
+    if (ta & tb & place_tokens) and (ta & tb & {"crash","attack","ambush","stampede"}):
+        return True
+    violence = {"attack","killing","killed","ambush","massacre"}
+    if shared_entities - {"nigeria","kaduna","lagos","abuja"} and (ta & violence) and (tb & violence):
+        return True
+    if len(distinctive) >= 3 and len(shared) >= 4:
+        return True
+    if len(shared) >= 4 and jaccard >= 0.35 and not (numbers_a and numbers_b and not (numbers_a & numbers_b)):
+        return True
+    return (len(shared) >= 3 and jaccard >= 0.42) or (len(shared) >= 4 and containment >= 0.68)
+
+
+def merge_presented(events: list[dict]) -> list[dict]:
+    """Merge duplicates and corroborating reports into one briefing item.
+
+    Same-article coded rows and similar stories from different publishers
+    become one event with combined publisher names, sources and timeline.
+    """
+    presented = [present_event(raw) for raw in events]
+    parent = list(range(len(presented)))
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    def union(x, y):
+        rx, ry = find(x), find(y)
+        if rx != ry: parent[ry] = rx
+    for i in range(len(presented)):
+        for j in range(i + 1, len(presented)):
+            if _same_story(presented[i], presented[j]):
+                union(i, j)
+    groups: dict[int, list[dict]] = {}
+    order: list[int] = []
+    for i, event in enumerate(presented):
+        root = find(i)
+        if root not in groups:
+            groups[root] = []; order.append(root)
+        groups[root].append(event)
+
+    out = []
+    for root in order:
+        group = groups[root]
+        # Base: main scope first, then strongest rank, then richest summary.
+        group.sort(key=lambda e: (e.get("briefing_scope") == "main",
+                                  float(e.get("rank_score") or 0),
+                                  len(e.get("plain_summary", ""))), reverse=True)
+        cur = deepcopy(group[0])
+        all_sources, seen = [], set()
+        for e in group:
+            for source in e["sources"]:
+                key = (source.get("url") or "", source.get("publisher") or source.get("name", ""))
+                if key not in seen:
+                    all_sources.append(source); seen.add(key)
+        cur["sources"] = all_sources
+        # Richest factual summary wins; clearest headline wins.
+        richest = max(group, key=lambda e: len(e.get("plain_summary", "")))
+        richest_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", richest.get("headline", "")))
+        cur_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", cur.get("headline", "")))
+        summary_compatible = not (richest_numbers and cur_numbers
+                                  and not (richest_numbers & cur_numbers))
+        if summary_compatible and len(richest["plain_summary"]) > len(cur["plain_summary"]) + 30:
+            cur["plain_summary"] = cur["summary"] = cur["what_happened"] = richest["plain_summary"]
+        for field in ("severity", "nigeria_impact", "confidence"):
+            cur[field] = max(float(e.get(field) or 0) for e in group)
+        cur["mentions"] = sum(int(e.get("mentions") or 0) for e in group)
+        cur["source_count"] = len(all_sources)
+        timeline, notes = [], set()
+        for e in group:
+            for item in e["timeline"]:
+                key = (item.get("at"), item.get("note"))
+                if key not in notes:
+                    timeline.append(item); notes.add(key)
+        cur["timeline"] = sorted(timeline, key=lambda t: str(t.get("at", "")))
+        cur["first_seen_at"] = min(str(e.get("first_seen_at") or e.get("occurred_at", "")) for e in group)
+        cur["occurred_at"] = min(str(e.get("occurred_at", "")) for e in group)
+        cur["last_seen_at"] = max(str(e.get("last_seen_at") or e.get("occurred_at", "")) for e in group)
+        # Re-present with every publisher attached: status/confidence/scope refresh.
         refreshed = present_event(cur)
-        for field in ("assessment", "impact_label", "severity_label",
-                      "confidence_label_plain", "status_label", "status_note",
-                      "why_nigeria", "why_it_matters"):
-            cur[field] = refreshed[field]
-    return [merged[k] for k in order]
+        refreshed["id"] = cur["id"]
+        refreshed["timeline"] = cur["timeline"]
+        refreshed["mentions"] = cur["mentions"]
+        out.append(refreshed)
+    return out
+

@@ -2,10 +2,16 @@
 without network. Fetchers raise on failure; ingestion isolates per-source errors.
 """
 from __future__ import annotations
-import csv, io, zipfile
+import asyncio, csv, html as html_lib, io, json, os, re, time, zipfile
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from datetime import datetime, timezone
 import httpx
 from .presentation import clean_location, country_name, headline_from_url, publisher_name
+from .editorial import (NIGERIA_PLACES, WEST_AFRICA, editorial_scope,
+                        is_truncated_headline, repair_headline)
 from .scoring import categorize, score_event, rank_score
 
 UA = {"User-Agent": "CatalystRadar/1.0 (Nigeria-impact event radar; contact via site)"}
@@ -123,7 +129,18 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
         nigeria = (country.upper() in {"NI", "NG", "NGA"} or "nigeria" in geo.lower()) and (
             specific_place or nigerian_publisher or any(t in slug for t in nigeria_terms))
         major = mentions >= 25 and goldstein <= -4
-        if not nigeria and not (mentions >= min_mentions and major):
+        transmission_slug = any(t in slug for t in (
+            "oil", "crude", "opec", "fuel", "wheat", "grain", "fertilizer",
+            "fertiliser", "shipping", "canal", "suez", "red sea", "tariff",
+            "sanction", "dollar", "interest rate", "africa", "cameroon",
+            "chad", "niger", "ghana", "benin"))
+        noise_slug = any(t in slug for t in (
+            "grocery store", "taste of home", "second sleep", "middle ages",
+            "celebrity", "lifestyle", "fashion", "movie", "album"))
+        if noise_slug:
+            continue
+        if not nigeria and not (mentions >= min_mentions and major and
+                                (transmission_slug or mentions >= 60)):
             continue
         verb = EVENT_VERB.get(row[G["event_code"]][:2], "event")
         place = clean_location(row[G["geo_name"]], country)
@@ -148,8 +165,9 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
             try: return float(v)
             except (TypeError, ValueError): return None
         publisher = publisher_name(row[G["url"]], "News reporting")
-        summary = (f"{publisher} reports: {title[0].lower() + title[1:]}. "
-                   "Details are provisional until stronger confirmation arrives.")
+        summary = f"{publisher} reports: {title[0].lower() + title[1:]}."
+        if place and place.lower() not in title.lower():
+            summary += f" The reported location is {place}."
         ev = {"title": title, "summary": summary,
               "category": categorize(f"{title} {verb}"), "country": country_label or country, "region": place,
               "latitude": _f(row[G["lat"]]), "longitude": _f(row[G["lon"]]),
@@ -202,3 +220,323 @@ def seed_events() -> list[dict]:
               "source": "Demo seed", "url": "", "mentions": 5, "is_demo": True}
         out.append(_finalise(ev, mentions=5))
     return out
+
+# ---------------- Reputable RSS feeds (free, no key) ----------------
+# Verified live 2026-12-30.  Nigerian publishers carry the main briefing;
+# Al Jazeera is filtered hard to high-transmission global stories.
+RSS_FEEDS = [
+    ("Premium Times", "https://www.premiumtimesng.com/feed"),
+    ("Punch", "https://punchng.com/feed/"),
+    ("Vanguard", "https://www.vanguardngr.com/feed/"),
+    ("Daily Post", "https://dailypost.ng/feed/"),
+    ("Channels TV", "https://www.channelstv.com/feed/"),
+    ("BusinessDay", "https://businessday.ng/feed/"),
+    ("ThisDay", "https://www.thisdaylive.com/feed/"),
+    ("Nairametrics", "https://nairametrics.com/feed/"),
+    ("Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
+]
+_RSS_CATEGORY = [
+    ("health", ("health", "medical", "disease")),
+    ("energy", ("energy", "oil", "power", "electricity")),
+    ("economy", ("business", "economy", "finance", "insurance", "banking", "markets")),
+    ("transport", ("aviation", "transport", "maritime", "shipping")),
+    ("food", ("agriculture", "food", "farming")),
+    ("technology", ("technology", "telecom", "digital")),
+    ("conflict", ("security", "crime", "terror", "military")),
+    ("disaster", ("disaster", "weather", "flood", "climate")),
+    ("politics", ("politics", "government", "election", "policy")),
+]
+
+def _clean_text(value: str = "") -> str:
+    text = re.sub(r"<[^>]+>", " ", value or "")
+    text = html_lib.unescape(text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s*The post .*? appeared first on .*?$", "", text, flags=re.I)
+    text = re.sub(r"\s*Read More:.*$", "", text, flags=re.I)
+    text = re.sub(r"\s*read more\s*$", "", text, flags=re.I)
+    text = re.sub(r"\bread more\b.*$", "", text, flags=re.I)
+    text = re.sub(r"^[•·-]\s*", "", text)
+    return text.strip(" \t\r\n-–—")
+
+def _clean_url(url: str = "") -> str:
+    parsed = urlparse(url or "")
+    query = [(k, v) for k, v in parse_qsl(parsed.query)
+             if not k.lower().startswith(("utm_", "traffic_"))]
+    return urlunparse(parsed._replace(query=urlencode(query), fragment=""))
+
+def _rss_date(value: str = "") -> str:
+    try:
+        dt = parsedate_to_datetime(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except Exception:
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat(timespec="seconds")
+        except Exception:
+            return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+def _detect_place(text: str, publisher: str) -> tuple[str, str]:
+    for place in NIGERIA_PLACES:
+        if re.search(r"\b" + re.escape(place) + r"\b", text, re.I):
+            if place.lower() in {"nigeria", "nigerian", "naira", "dangote", "nnpc", "cbn", "inec", "aedc", "boko haram", "iswap"}:
+                return "Nigeria", "Nigeria"
+            return f"{place}, Nigeria", "Nigeria"
+    for place in WEST_AFRICA + ["Libya", "Ukraine", "Russia", "China", "United States",
+                                "Israel", "Gaza", "Sudan", "Ethiopia", "Kenya"]:
+        if re.search(r"\b" + re.escape(place) + r"\b", text, re.I):
+            return place, place
+    if publisher in {"Premium Times", "Punch", "Vanguard", "Daily Post", "Channels TV",
+                     "BusinessDay", "ThisDay", "Nairametrics"}:
+        return "Nigeria", "Nigeria"
+    return "", ""
+
+def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
+    """Parse RSS/Atom, keep only editorially useful items."""
+    root = ET.fromstring(xml_text)
+    items = root.findall(".//item") or root.findall(".//{*}entry")
+    out = []
+    for item in items[:limit]:
+        def field(*names):
+            for name in names:
+                el = item.find(name)
+                if el is None:
+                    el = item.find(f"{{*}}{name}")
+                if el is not None and (el.text or "").strip():
+                    return el.text.strip()
+                if el is not None and el.get("href"):
+                    return el.get("href")
+            return ""
+        title = _clean_text(field("title"))
+        url = _clean_url(field("link"))
+        description = _clean_text(field("description", "summary", "content"))
+        categories = [_clean_text(c.text or "") for c in item.findall("category")]
+        categories += [_clean_text(c.get("term", "")) for c in item.findall("{*}category")]
+        if not title or not url:
+            continue
+        if len(description) > 420:
+            description = description[:417].rsplit(" ", 1)[0].rstrip(",;:") + "."
+        if is_truncated_headline(title):
+            title = repair_headline(title, description,
+                                    candidates=[headline_from_url(url)])
+            if not title:
+                continue  # incomplete headline: never enter the briefing
+        summary = description
+        if not summary or len(summary) < 45 or summary[:1] in {'"', "“"}:
+            summary = f"{publisher} reports: {title[0].lower() + title[1:]}." + (
+                f" {description}" if description else "")
+        elif title.lower() not in summary.lower() and len(summary) < 180:
+            summary = f"{title}. {summary}"
+        category = categorize(f"{title} {summary} {' '.join(categories)}")
+        if category == "world":
+            cat_text = " ".join(categories).lower()
+            for cat, terms in _RSS_CATEGORY:
+                if any(t in cat_text for t in terms):
+                    category = cat; break
+        region, country = _detect_place(f"{title} {summary} {' '.join(categories)}", publisher)
+        ev = {"title": title, "summary": summary, "category": category,
+              "country": country, "region": region, "latitude": None, "longitude": None,
+              "occurred_at": _rss_date(field("pubDate", "published", "updated")),
+              "source": f"RSS: {publisher}", "url": url, "mentions": 1,
+              "publisher": publisher, "feed_categories": categories}
+        _finalise(ev, mentions=1)
+        scope, _reason, why = editorial_scope(
+            headline=title, summary=summary, category=category, country=country,
+            location=region, publisher=publisher, source=ev["source"],
+            severity=ev["severity"], nigeria_impact=ev["nigeria_impact"])
+        if scope == "exclude":
+            continue
+        ev["briefing_scope"] = scope
+        if why:
+            ev["why_it_matters"] = why
+        out.append(ev)
+    return out
+
+# Article-page enrichment: metadata only, robots-aware, cached, capped.
+def extract_article_description(page_html: str) -> str:
+    patterns = [
+        r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:description["\']',
+        r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']description["\']',
+        r'"description"\s*:\s*"([^"]{40,500})"',
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, page_html or "", re.I | re.S)
+        if m:
+            text = _clean_text(m.group(1).replace("\\/", "/"))
+            if 40 <= len(text) <= 500:
+                return text
+    return ""
+
+def extract_article_title(page_html: str) -> str:
+    patterns = [
+        r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:title["\']',
+        r'"headline"\s*:\s*"([^"]{18,220})"',
+        r"<title[^>]*>([^<]{18,220})</title>",
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, page_html or "", re.I | re.S)
+        if m:
+            text = _clean_text(m.group(1).replace("\\/", "/"))
+            text = re.sub(r"\s+[-|]\s+[^-|]{2,40}$", "", text).strip()
+            if text and not is_truncated_headline(text):
+                return text
+    return ""
+
+def robots_allows(robots_text: str, path: str, agent: str = "CatalystRadar") -> bool:
+    """Small robots.txt check for our agent / wildcard groups."""
+    groups, current = [], []
+    for raw in (robots_text or "").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if ":" not in line:
+            continue
+        key, value = [x.strip() for x in line.split(":", 1)]
+        if key.lower() == "user-agent":
+            if current and any(k == "rule" for k, _ in current):
+                groups.append(current); current = []
+            current.append(("agent", value.lower()))
+        elif key.lower() in {"disallow", "allow"}:
+            current.append(("rule", (key.lower(), value)))
+    if current:
+        groups.append(current)
+    applicable = []
+    for group in groups:
+        agents = [v for k, v in group if k == "agent"]
+        if agent.lower() in agents or "*" in agents:
+            applicable.extend(v for k, v in group if k == "rule")
+    best_len, allowed = -1, True
+    for kind, rule in applicable:
+        if rule and path.startswith(rule) and len(rule) > best_len:
+            best_len, allowed = len(rule), kind == "allow"
+    return allowed
+
+def _article_cache_path() -> Path:
+    return Path(os.getenv("CATALYST_ARTICLE_CACHE",
+                          Path(__file__).resolve().parents[2] / "data" / "article_cache.json"))
+
+def _load_article_cache() -> dict:
+    try:
+        return json.loads(_article_cache_path().read_text())
+    except Exception:
+        return {}
+
+def _save_article_cache(cache: dict) -> None:
+    try:
+        path = _article_cache_path(); path.parent.mkdir(parents=True, exist_ok=True)
+        # Keep the cache lean on a 1GB server.
+        items = sorted(cache.items(), key=lambda kv: kv[1].get("fetched_at", 0), reverse=True)[:500]
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(items)))
+        tmp.replace(path)
+    except Exception:
+        pass
+
+async def _fetch_capped(client: httpx.AsyncClient, url: str, cap: int = 300_000) -> str:
+    async with client.stream("GET", url, headers=UA) as response:
+        response.raise_for_status()
+        chunks, total = [], 0
+        async for chunk in response.aiter_bytes():
+            chunks.append(chunk); total += len(chunk)
+            if total >= cap:
+                break
+        return b"".join(chunks)[:cap].decode("utf-8", errors="replace")
+
+async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
+                            *, max_articles: int = 8) -> list[dict]:
+    """Add article metadata details to main-briefing candidates.
+
+    RSS descriptions are the fallback.  Article pages are fetched only when
+    robots.txt allows it, sequentially, with a byte cap and a 7-day disk cache.
+    Only short metadata descriptions are used, attributed to the publisher.
+    """
+    cache = _load_article_cache()
+    robots_cache: dict[str, str] = {}
+    fetched = 0
+    for ev in events:
+        if fetched >= max_articles:
+            break
+        truncated = is_truncated_headline(ev.get("title", ""))
+        if not truncated and (ev.get("briefing_scope") != "main" or len(ev.get("summary", "")) >= 260):
+            continue
+        url = ev.get("url", "")
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            continue
+        cached = cache.get(url)
+        description = ""
+        article_title = ""
+        if cached and time.time() - float(cached.get("fetched_at", 0)) < 7 * 86400:
+            description = cached.get("description", "")
+            article_title = cached.get("title", "")
+        else:
+            try:
+                origin = f"{parsed.scheme}://{parsed.netloc}"
+                if origin not in robots_cache:
+                    try:
+                        robots_cache[origin] = await _fetch_capped(client, origin + "/robots.txt", 60_000)
+                    except Exception:
+                        robots_cache[origin] = ""
+                if not robots_allows(robots_cache[origin], parsed.path or "/"):
+                    continue
+                page = await _fetch_capped(client, url)
+                fetched += 1
+                description = extract_article_description(page)
+                article_title = extract_article_title(page)
+                cache[url] = {"description": description, "title": article_title,
+                              "fetched_at": time.time()}
+                await asyncio.sleep(0.2)  # polite, sequential fetching
+            except Exception:
+                continue  # enrichment failure never loses the RSS item
+        if truncated:
+            repaired = repair_headline(ev["title"], description or ev.get("summary", ""),
+                                       candidates=[article_title, headline_from_url(url)])
+            if repaired:
+                ev["title"] = repaired
+                truncated = False
+                _finalise(ev, mentions=1)
+                scope, _reason, why = editorial_scope(
+                    headline=ev["title"], summary=ev.get("summary", ""),
+                    category=ev["category"], country=ev.get("country", ""),
+                    location=ev.get("region", ""), publisher=ev.get("publisher", ""),
+                    source=ev["source"], severity=ev["severity"],
+                    nigeria_impact=ev["nigeria_impact"])
+                ev["briefing_scope"] = scope
+                if why:
+                    ev["why_it_matters"] = why
+            else:
+                ev["briefing_scope"] = "exclude"
+                continue
+        if description and len(description) > len(ev.get("summary", "")) + 25:
+            # Short attributed factual detail, not article reproduction.
+            detail = description[:360].rsplit(" ", 1)[0].rstrip(",;:") + "."
+            if ev["title"].lower() not in detail.lower():
+                ev["summary"] = f"{ev['title']}. {detail}"
+            else:
+                ev["summary"] = detail
+            _finalise(ev, mentions=1)
+            scope, _reason, why = editorial_scope(
+                headline=ev["title"], summary=ev["summary"], category=ev["category"],
+                country=ev.get("country", ""), location=ev.get("region", ""),
+                publisher=ev.get("publisher", ""), source=ev["source"],
+                severity=ev["severity"], nigeria_impact=ev["nigeria_impact"])
+            ev["briefing_scope"] = scope
+            if why:
+                ev["why_it_matters"] = why
+    _save_article_cache(cache)
+    return [e for e in events if e.get("briefing_scope") != "exclude"]
+
+def _make_rss_fetcher(publisher: str, feed_url: str):
+    async def fetch_rss(client: httpx.AsyncClient) -> list[dict]:
+        response = await client.get(feed_url, headers=UA)
+        response.raise_for_status()
+        events = parse_rss(response.text, publisher)
+        return await enrich_rss_events(client, events)
+    fetch_rss.__name__ = f"fetch_rss_{publisher.lower().replace(' ', '_')}"
+    return fetch_rss
+
+FETCHERS.update({f"RSS: {publisher}": _make_rss_fetcher(publisher, url)
+                 for publisher, url in RSS_FEEDS})

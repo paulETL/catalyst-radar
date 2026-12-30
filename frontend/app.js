@@ -41,17 +41,20 @@ const SECTOR_LABELS = {fuel_energy:"fuel and electricity",fx_currency:"the naira
 function normalise(e) {
   const headline = e.headline || e.title || "Development reported";
   const location = e.location_label || e.region || e.country_label || e.country || "Location not specified";
-  const status = e.status_label || (e.is_demo ? "Demo example" : "Reported, not yet confirmed");
+  const status = e.status_label || e.reporting_label || (e.is_demo ? "Demo example" : "One outlet reports");
   return {
     ...e, headline, location,
     categoryLabel: e.category_label || CATEGORY_LABELS[e.category] || "World",
     summary: e.plain_summary || e.summary || "Details are still being gathered.",
-    why: e.why_nigeria || e.why_it_matters || "The effect on Nigeria is not clear yet.",
+    why: e.why_nigeria || e.why_it_matters || "Kept in World Watch because no direct Nigeria consequence has been established.",
     watch: e.watch_next_plain || e.watch_next || "Watch for stronger confirmation.",
     unconfirmed: e.what_is_unconfirmed || "Details may change as more reporting comes in.",
     status,
-    statusClass: status.startsWith("Officially") ? "status-official"
-      : status.startsWith("Widely") ? "status-wide" : "status-reported",
+    statusClass: status.startsWith("Official") ? "status-official"
+      : status.startsWith("Multiple") ? "status-wide" : "status-reported",
+    publisherNames: e.publisher_names || [],
+    publisherCount: e.publisher_count || (e.publisher_names || []).length || 1,
+    scope: e.briefing_scope || "main",
     impactLabel: e.impact_label || scoreLabel(Number(e.nigeria_impact || 0)),
     severityLabel: e.severity_label || scoreLabel(Number(e.severity || 0)),
     confidenceText: e.confidence_label_plain || confidenceLabel(Number(e.confidence || 0)),
@@ -111,8 +114,9 @@ function assessment(e, compact = false) {
 function metaLine(e) {
   return `<p class="story-meta"><span class="subject">${esc(e.categoryLabel)}</span> · ${esc(e.location)} · ${ago(e.occurred_at)}</p>`;
 }
-function statusSentence(e) {
-  return `<p class="status-line ${e.statusClass}">${esc(e.status)}.</p>`;
+function reportingLine(e) {
+  const names = e.publisherNames.length ? e.publisherNames.join(", ") : e.publisher;
+  return `<p class="byline reporting-line"><strong>${esc(e.status)}:</strong> ${esc(names)}</p>`;
 }
 function leadStory(e) {
   return `<article class="lead">
@@ -120,8 +124,8 @@ function leadStory(e) {
     ${metaLine(e)}
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
     <p class="standfirst">${esc(e.summary)}</p>
-    <p class="byline">Source: ${esc(e.publisher)} · First seen ${ago(e.first_seen_at || e.occurred_at)} · ${e.source_count || 1} source link${(e.source_count || 1) === 1 ? "" : "s"} grouped here</p>
-    ${statusSentence(e)}
+    ${reportingLine(e)}
+    <p class="byline">First seen ${ago(e.first_seen_at || e.occurred_at)}</p>
     <div class="why-box"><h3>Why Nigeria should care</h3><p>${esc(e.why)}</p></div>
     ${assessment(e)}
     <p><a href="#/event/${esc(e.id)}"><strong>Read the full briefing on this story</strong></a></p>
@@ -135,7 +139,7 @@ function rankedStory(e, index) {
       <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
       <p>${esc(e.summary)}</p>
       <p class="why"><strong>Why it matters:</strong> ${esc(e.why)}</p>
-      <p class="status-line ${e.statusClass}">${esc(e.status)}.</p>
+      ${reportingLine(e)}
     </article>
     <aside class="mini-assessment" aria-label="Assessment">
       <p>Importance for Nigeria<br><b>${Number(e.nigeria_impact).toFixed(1)}/10 · ${esc(e.impactLabel)}</b></p>
@@ -150,7 +154,7 @@ function storyBlock(e) {
     <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
     <p>${esc(e.summary)}</p>
     <p><strong>Why it matters:</strong> ${esc(e.why)}</p>
-    <p class="status-line ${e.statusClass}">${esc(e.status)}.</p>
+    ${reportingLine(e)}
     ${assessment(e, true)}
   </article>`;
 }
@@ -198,9 +202,13 @@ async function viewFeed() {
       api(`/api/nigeria-impact?hours=${hours}`).catch(() => ({sectors: []})),
     ]);
     const events = data.events.map(normalise);
+    const worldWatch = (data.world_watch || []).map(normalise);
     const filtered = q || cat;
+    const briefingCount = filtered ? events.length : Math.min(events.length, 10);
     statusLine.textContent = events.length
-      ? `${events.length} ${events.length === 1 ? "story" : "stories"} in this briefing, ordered by importance for Nigeria, seriousness and support.`
+      ? filtered
+        ? `${events.length} matching ${events.length === 1 ? "story" : "stories"}, ordered by importance for Nigeria, seriousness and support.`
+        : `Top ${briefingCount} briefing from ${events.length} tracked main ${events.length === 1 ? "story" : "stories"}, balanced across subjects so repetitive local incidents do not bury national stories.`
       : "No stories match this search yet.";
     if (!events.length) {
       app.innerHTML = `<section class="empty"><h2>Nothing matches yet</h2>
@@ -210,14 +218,16 @@ async function viewFeed() {
       return;
     }
     const [lead, ...rest] = events;
-    const ranked = rest.slice(0, 7);
-    const more = rest.slice(7);
+    // First screen is a tight briefing: lead + nine ranked stories.
+    // Everything else follows under More developments.
+    const ranked = rest.slice(0, filtered ? 11 : 9);
+    const more = rest.slice(filtered ? 11 : 9);
     app.innerHTML = `
       <section class="briefing-head">
         <p class="kicker">${filtered ? "Search results" : "Today's briefing"}</p>
         <h1 class="page-title">${filtered ? "What we found" : "What Nigeria should know now"}</h1>
         <p class="briefing-summary">${briefingSummary(events)}</p>
-        <p class="byline">Ordered by importance for Nigeria first. A story marked “reported, not yet confirmed” needs stronger confirmation before its details are treated as settled.</p>
+        <p class="byline">Only developments with a concrete Nigeria consequence enter this briefing. Publisher strength is shown on every story: official record, multiple outlets, one outlet, or developing.</p>
       </section>
       <div class="front-grid">
         <div>${leadStory(lead)}</div>
@@ -230,6 +240,11 @@ async function viewFeed() {
       ${more.length ? `<section>
         <div class="section-head"><h2>More developments</h2><p>Still tracked, lower immediate importance</p></div>
         <div class="more-grid">${more.map(storyBlock).join("")}</div>
+      </section>` : ""}
+      ${worldWatch.length && !filtered ? `<section class="world-watch">
+        <div class="section-head"><h2>World Watch</h2><p>Notable abroad, kept out of the main Nigeria briefing</p></div>
+        <p class="dek">These items are tracked for escalation, but no direct Nigeria consequence has been established. Routine distant earthquakes and low-impact world stories do not lead this site.</p>
+        <div class="more-grid">${worldWatch.map(storyBlock).join("")}</div>
       </section>` : ""}`;
   } catch {
     statusLine.textContent = "Live reporting could not be loaded. Showing clearly labelled examples only.";
@@ -241,7 +256,7 @@ async function viewFeed() {
 
 async function viewEvent(id) {
   setNav("feed");
-  loading("Opening the story", "Bringing together what is known, what is not confirmed, and the source links.");
+  loading("Opening the story", "Bringing together the reported facts, Nigeria consequence and publisher links.");
   let raw = DEMO.find((d) => d.id === id);
   if (!raw) {
     try { raw = await api(`/api/events/${encodeURIComponent(id)}`); }
@@ -252,7 +267,7 @@ async function viewEvent(id) {
     }
   }
   const e = normalise(raw);
-  statusLine.textContent = `${e.status}. Source: ${e.publisher}.`;
+  statusLine.textContent = `${e.status}: ${e.publisherNames.join(", ") || e.publisher}.`;
   const sources = (raw.sources || []).map((s) => {
     const name = s.publisher || s.name || "Source";
     return `<li>${s.url ? `<a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(name)} — read the original report</a>` : esc(name)}
@@ -266,15 +281,15 @@ async function viewEvent(id) {
     ${metaLine(e)}
     <h1>${esc(e.headline)}</h1>
     <p class="standfirst">${esc(e.summary)}</p>
-    <p class="byline">Reported location: ${esc(e.location)} · Time picked up: ${fullDate(e.occurred_at)} · Main source: ${esc(e.publisher)}</p>
-    ${statusSentence(e)}
-    <p>${esc(raw.status_note || "Treat details as provisional until stronger confirmation arrives.")}</p>
+    <p class="byline">Location: ${esc(e.location)} · Time picked up: ${fullDate(e.occurred_at)}</p>
+    ${reportingLine(e)}
+    <p>${esc(raw.status_note || "Publisher strength is shown above; specific checks still needed are listed below.")}</p>
     ${assessment(e)}
     <div class="know-grid">
       <section class="know"><h2>What we know</h2><p>${esc(e.summary)}</p>
         <p><strong>Where:</strong> ${esc(e.location)}.</p>
         <p><strong>Areas that could feel it:</strong> ${esc(e.sectors.join(", ") || "not clear yet")}.</p></section>
-      <section class="know dont-know"><h2>What is not confirmed</h2><p>${esc(e.unconfirmed)}</p></section>
+      <section class="know dont-know"><h2>What still needs checking</h2><p>${esc(e.unconfirmed)}</p></section>
     </div>
     <h2>Why Nigeria should care</h2><p>${esc(e.why)}</p>
     <h2>What to watch next</h2><p>${esc(e.watch)}</p>
@@ -282,7 +297,7 @@ async function viewEvent(id) {
     ${timeline ? `<ol class="timeline">${timeline}</ol>` : "<p>Only the first report has been picked up so far.</p>"}
     <h2>Sources</h2>
     ${sources ? `<ul class="source-list">${sources}</ul>` : "<p>No source link is available for this example.</p>"}
-    <p class="byline">Duplicate coded reports from the same article are grouped into this one story, so the briefing does not repeat the same news under different labels.</p>
+    <p class="byline">Reports of the same story from different publishers are grouped here, so corroboration strengthens one briefing item instead of repeating it.</p>
     ${related.length ? `<section class="related"><h2>Related developments</h2>
       <div class="more-grid">${related.map(storyBlock).join("")}</div></section>` : ""}
   </article>`;
@@ -465,7 +480,7 @@ async function viewWatchlists() {
 
 async function viewMethodology() {
   setNav("methodology");
-  statusLine.textContent = "How Catalyst Radar decides what to show first.";
+  statusLine.textContent = "How Catalyst Radar decides what earns a place in the Nigeria briefing.";
   loading("How we judge", "Loading the plain-English explanation.");
   try {
     const d = await api("/api/methodology");
@@ -476,14 +491,14 @@ async function viewMethodology() {
       <section class="briefing-head">
         <p class="kicker">How we judge</p>
         <h1 class="page-title">No black box. No pretending.</h1>
-        <p class="dek">Catalyst Radar groups duplicate reports, separates reported from confirmed, and explains every score in ordinary language.</p>
+        <p class="dek">Catalyst Radar admits only stories with a concrete Nigeria consequence to the main briefing, groups corroborating publishers, and names the specific details still to check.</p>
       </section>
       <div class="method-grid">
         ${Object.entries(d.scores).filter(([k]) => k !== "limits").map(([k, v]) => `
           <section class="method-item"><h3>${esc(titles[k] || k.replaceAll("_", " "))}</h3><p>${esc(v)}</p></section>`).join("")}
         <section class="method-item"><h3>Where stories come from</h3>
           <ul>${d.sources.map((s) => `<li><strong>${esc(s.name)}</strong> — ${esc(s.type)}</li>`).join("")}</ul>
-          <p>News-derived stories are labelled as reported until stronger confirmation arrives. Official earthquake and natural-event feeds are labelled as officially recorded.</p></section>
+          <p>Every story shows its reporting strength: official record, multiple outlets report, one outlet reports, or developing. Uncertainty is specific to the story, not a blanket warning on every card.</p></section>
       </div>
       <section class="note-box"><h3>Important limits</h3>
         <ul>${(d.scores.limits || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
@@ -499,7 +514,8 @@ async function viewHealth() {
   loading("Data health", "Checking the latest successful update from each source.");
   try {
     const d = await api("/api/data-health");
-    const sourceNames = {"GDELT":"News reporting feed","USGS":"USGS earthquake feed","NASA EONET":"NASA natural-events feed"};
+    const sourceNames = {"GDELT":"Global news signals","USGS":"USGS earthquake feed","NASA EONET":"NASA natural-events feed"};
+    const sourceLabel = (name) => sourceNames[name] || String(name).replace(/^RSS:\s*/, "") + " RSS";
     app.innerHTML = `
       <section class="briefing-head">
         <p class="kicker">Data health</p>
@@ -510,13 +526,13 @@ async function viewHealth() {
       ${Object.keys(d.last_success_by_source || {}).length ? `<table class="health-table">
         <thead><tr><th>Source</th><th>Last successful check</th><th>Freshness</th></tr></thead>
         <tbody>${Object.entries(d.last_success_by_source).map(([k, v]) => `<tr>
-          <td>${esc(sourceNames[k] || k)}</td><td>${fullDate(v)}</td><td>${ago(v)}</td></tr>`).join("")}</tbody></table>`
+          <td>${esc(sourceLabel(k))}</td><td>${fullDate(v)}</td><td>${ago(v)}</td></tr>`).join("")}</tbody></table>`
         : `<section class="empty"><h2>No successful update yet</h2><p>The first ingestion has not completed.</p></section>`}
       <h2>Recent checks</h2>
       <table class="health-table">
         <thead><tr><th>Source</th><th>Result</th><th>Stories found</th><th>New stories</th><th>Finished</th></tr></thead>
         <tbody>${(d.recent_runs || []).map((r) => `<tr>
-          <td>${esc(sourceNames[r.source] || r.source)}</td>
+          <td>${esc(sourceLabel(r.source))}</td>
           <td class="${r.status === "ok" ? "ok" : "failed"}">${r.status === "ok" ? "Worked" : "Failed"}</td>
           <td>${r.fetched}</td><td>${r.stored}</td><td>${r.finished_at ? fullDate(r.finished_at) : "Still running"}</td>
         </tr>`).join("")}</tbody></table>

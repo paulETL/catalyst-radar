@@ -11,20 +11,26 @@
 ## Layers
 
 1. **Ingestion** (`backend/app/sources.py`, `ingest.py`)
-   - GDELT 2.0 15-minute export files, USGS GeoJSON, NASA EONET JSON.
+   - Nigerian publisher RSS (Premium Times, Punch, Vanguard, Daily Post,
+     Channels TV, BusinessDay, ThisDay, Nairametrics), Al Jazeera RSS,
+     GDELT 2.0 15-minute export files, USGS GeoJSON, NASA EONET JSON.
+   - RSS descriptions are the factual base. Thin main-briefing items may be
+     enriched from article-page metadata only: robots-aware, sequential,
+     byte-capped, seven-day disk cache, short attributed detail.
    - Parsers are pure functions (unit-tested without network); fetchers are
      thin. Per-source failure isolation: one source down never blocks others,
      and every run is recorded in `ingestion_runs` for the data-health page.
-   - GDELT filtering happens before storage: Nigeria-relevant OR
-     high-mention major/conflict events. This is the single most important
-     decision for the 1GB box — the raw firehose is never stored.
+   - Editorial gate (`backend/app/editorial.py`): main briefing only for
+     direct Nigeria consequence or high-transmission global stories (oil,
+     food, shipping, money, regional security/disease). Opinion, lifestyle,
+     entertainment, campaign noise and routine distant hazards are excluded;
+     notable low-impact world items go to World Watch.
 
 2. **Curation** (`backend/app/store.py`, `scoring.py`)
-   - Deduplication/clustering by story identity: the same article URL is
-     one story even when the feed codes it as fight, assault and force
-     posture. Read-time merging in `presentation.py` also collapses older
-     duplicate rows already in the database, so deployed data is fixed
-     without a migration.
+   - Corroboration merging: same article URL always merges; similar
+     headlines from different publishers merge by token core, numbers/places
+     and a 72-hour window. Publisher names/count drive confidence and the
+     status label. Read-time merging also fixes older deployed rows.
    - Transparent rule-based scoring: severity, confidence, Nigeria impact
      (direct + transmission channels: oil/gas, food commodities, shipping,
      dollar/rates, tariffs/sanctions). Rules are published via
@@ -33,13 +39,14 @@
 3. **Presentation** (`backend/app/presentation.py`)
    - Plain-English layer between stored rows and the reader: readable
      headlines derived from article URL slugs, cleaned locations and country
-     names, publisher attribution, reported-vs-confirmed status, human score
-     labels (very high / high / moderate…), what is unconfirmed, and why
-     Nigeria should care. No event codes, tone or country codes reach the UI.
+     names, publisher attribution, reporting-strength status (official
+     record / multiple outlets / one outlet / developing), human score
+     labels, specific unknowns, and a concrete Nigeria consequence naming
+     affected people/sectors and the transmission path.
 
 4. **Serving** (`backend/app/main.py`)
    - FastAPI, one uvicorn worker, SQLite (WAL) operational store.
-   - Feed ranking = severity + Nigeria impact + confidence, 72-hour decay.
+   - Feed ranking = Nigeria consequence + seriousness + corroboration + freshness. `/api/feed` returns main `events` plus separate `world_watch`.
 
 5. **Lake** (`backend/app/parquet_export.py`)
    - Daily DuckDB export to Parquet partitioned by `event_date/category`.
@@ -71,7 +78,7 @@
 1. HTTPS API hostname (Cloudflare Tunnel or Caddy + domain when bought).
 2. Cloudflare Pages deploy + CORS lock-down + R2 Parquet sync.
 3. Email digest for watchlists (free-tier sender, after domain exists).
-4. More free sources: ReliefWeb, weather alerts, official Nigerian feeds.
+4. More free sources: ReliefWeb, weather alerts, official Nigerian agency feeds.
 5. Retention policy: prune/roll up old low-impact events; Parquet is the
    long-term history.
 6. Backfill/clustering jobs in free batch environments, results pushed back.

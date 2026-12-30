@@ -33,15 +33,21 @@ def feed(q: str = "", category: str = "", country: str = "",
          hours: int = Query(168, ge=1, le=24 * 30),
          limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
          sort: str = "rank"):
+    searching = bool(q or category or country)
     events = store.query_events(q=q, category=category, country=country, min_impact=min_impact,
                                 min_severity=min_severity, hours=hours, limit=limit,
-                                offset=offset, sort=sort)
-    return {"count": len(events), "events": events}
+                                offset=offset, sort=sort,
+                                scope="all" if searching else "main")
+    world_watch = [] if searching else store.query_events(
+        hours=hours, limit=12, sort=sort, scope="world")
+    return {"count": len(events), "events": events,
+            "world_watch": world_watch, "world_watch_count": len(world_watch),
+            "briefing_scope": "search" if searching else "main"}
 
 @app.get("/api/search")
 def search(q: str = Query(min_length=1), hours: int = Query(24 * 30, ge=1, le=24 * 90),
            limit: int = Query(50, ge=1, le=200)):
-    events = store.query_events(q=q, hours=hours, limit=limit, sort="rank")
+    events = store.query_events(q=q, hours=hours, limit=limit, sort="rank", scope="all")
     return {"query": q, "count": len(events), "events": events}
 
 @app.get("/api/events/{event_id}")
@@ -68,9 +74,11 @@ def data_health():
 def methodology():
     return {"scores": METHODOLOGY,
             "sources": [
-                {"name": "News reporting feed", "type": "news stories checked every 15 minutes; grouped by article so duplicates do not repeat", "cost": "free"},
-                {"name": "USGS", "type": "official earthquake monitoring", "cost": "free"},
-                {"name": "NASA EONET", "type": "official natural-event tracking", "cost": "free"},
+                {"name": "Nigerian publisher RSS", "type": "Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay and Nairametrics headlines and descriptions, checked every 15 minutes", "cost": "free"},
+                {"name": "Al Jazeera RSS", "type": "global reporting filtered to oil, food, shipping, money, regional security and other high-transmission stories", "cost": "free"},
+                {"name": "News reporting feed", "type": "global news signals grouped by article and matched across publishers so duplicates do not repeat", "cost": "free"},
+                {"name": "USGS", "type": "official earthquake monitoring; routine distant quakes go to World Watch, not the main briefing", "cost": "free"},
+                {"name": "NASA EONET", "type": "official natural-event tracking; only hazards with a Nigeria or regional path enter the main briefing", "cost": "free"},
             ],
             "storage": "Stories are stored on the small Catalyst Radar server, with compressed history files prepared for free object storage. No paid database is used."}
 

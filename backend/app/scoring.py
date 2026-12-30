@@ -5,6 +5,7 @@ in /api/methodology so users (and recruiters) can audit it.
 """
 from __future__ import annotations
 import re
+from .editorial import specific_watch, specific_why
 
 CATEGORIES: dict[str, list[str]] = {
     "energy": ["oil", "gas", "fuel", "petrol", "diesel", "pipeline", "refinery", "opec", "crude", "lng", "electricity", "power grid", "blackout", "power outage", "power supply"],
@@ -91,41 +92,16 @@ def score_event(*, title: str, summary: str = "", category: str = "world",
     nigeria_impact = round(max(0.0, min(10.0, impact)), 1)
 
     sectors = affected_sectors(text)
-    why = _why(category, nigeria_impact, sectors, country)
-    watch = _watch_next(category, sectors)
+    why = specific_why(headline=title, summary=summary, category=category,
+                       country=country, location=country) or (
+        "World Watch item: no direct Nigeria consequence has been established, "
+        "so it is kept out of the main briefing.")
+    watch = specific_watch(headline=title, category=category, location=country)
     return {
         "severity": severity, "confidence": confidence, "confidence_label": conf_label,
         "nigeria_impact": nigeria_impact, "affected_sectors": sectors,
         "why_it_matters": why, "watch_next": watch,
     }
-
-def _why(category: str, impact: float, sectors: list[str], country: str) -> str:
-    labels = {"fuel_energy":"fuel and electricity","fx_currency":"the naira and prices",
-              "food_prices":"food prices","imports_shipping":"imports and shipping",
-              "security":"security","weather_flooding":"weather and flooding",
-              "policy_government":"government and policy","travel_diaspora":"travel and Nigerians abroad","health":"health and hospitals"}
-    sector_txt = ", ".join(labels.get(s, s.replace("_", " ")) for s in sectors[:3]) or "daily life and public services"
-    if impact >= 8.5:
-        return f"This is close to home. It could affect {sector_txt} in Nigeria, so it is worth following closely."
-    if impact >= 7:
-        return f"Nigeria could feel this through {sector_txt}. The effect depends on whether the situation grows or settles."
-    if impact >= 4:
-        return f"There is no direct hit to Nigeria yet, but {sector_txt} could be affected if this escalates or lasts."
-    return "No direct effect on Nigeria is clear yet. It is on the radar in case it begins to matter here."
-
-def _watch_next(category: str, sectors: list[str]) -> str:
-    table = {
-        "energy": "Watch fuel prices, supply news and any official Nigerian response over the next few days.",
-        "economy": "Watch the naira, prices in markets and any statement from the Central Bank or government.",
-        "conflict": "Watch for official confirmation, casualty figures that can be verified, and whether violence spreads to nearby communities.",
-        "disaster": "Watch for confirmed damage, people displaced, aid efforts and any second hazard such as flooding or aftershocks.",
-        "health": "Watch confirmed case numbers, where the illness spreads next, and guidance from health officials.",
-        "politics": "Watch what officials decide, whether protests or strikes grow, and how markets and the public react.",
-        "transport": "Watch whether routes reopen, freight costs change, and Nigerian ports or airports feel delays.",
-        "food": "Watch food prices, harvest news and whether imports become harder or more expensive.",
-        "technology": "Watch whether services are restored and whether Nigerian users or providers are affected.",
-    }
-    return table.get(category, "Watch for stronger confirmation, new official information and any clear effect on Nigeria.")
 
 def rank_score(severity: float, nigeria_impact: float, confidence: float, age_hours: float) -> float:
     """Feed ranking: importance first, recency as decay, not the other way round."""
@@ -134,10 +110,10 @@ def rank_score(severity: float, nigeria_impact: float, confidence: float, age_ho
 
 METHODOLOGY = {
     "severity": "How serious the event itself appears to be, from very low to very high. It considers the type of event, words indicating deaths or major damage, earthquake strength where relevant, and how widely it is being reported.",
-    "confidence": "How well supported the report is so far. Official monitoring feeds start higher. More independent reporting raises it. A single news report is shown as reported, not confirmed.",
-    "nigeria_impact": "How much the event could matter for people, prices, safety or services in Nigeria. Events in Nigeria score highest. Events abroad score through clear links such as oil and fuel, food imports, shipping routes, the dollar and interest rates, tariffs and sanctions.",
-    "ranking": "The briefing puts the most serious and Nigeria-relevant developments first, then lets older items fade over three days. The newest item does not automatically come first.",
-    "deduplication": "Several coded rows from the same article or story are grouped into one briefing item, with all source links and updates kept together.",
+    "confidence": "How well supported the report is so far. Official records and multiple independent outlets rank highest; one outlet is labelled plainly as one outlet reporting. We lead with the reported facts and name the specific details still to check.",
+    "nigeria_impact": "How much the event could matter for people, prices, safety or services in Nigeria. A story enters the main briefing only when we can name the affected people or sector and the path by which Nigeria feels it. Events abroad must clear a transmission test: oil and fuel, food imports, shipping routes, the dollar and interest rates, tariffs, sanctions, regional security or disease spread.",
+    "ranking": "The main briefing contains only Nigeria-relevant or high-transmission developments, ranked by Nigeria consequence, seriousness, corroboration and freshness. Routine distant hazards and low-impact world items are separated into World Watch or excluded.",
+    "deduplication": "The same article, and similar stories from different publishers, are grouped into one briefing item. Publisher names and count are shown so readers can see whether one outlet or several outlets are reporting it.",
     "limits": [
         "News-derived events reflect reporting, not ground truth. Duplicate and syndicated stories are grouped, not counted as independent confirmation.",
         "Scores are transparent rules, not predictions. They prioritise attention; they do not forecast prices or outcomes.",
