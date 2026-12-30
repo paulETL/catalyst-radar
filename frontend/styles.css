@@ -545,3 +545,10 @@ a.signal-open{display:block;text-align:center}
 :root[data-theme="light"] select:focus-visible,
 :root[data-theme="light"] textarea:focus-visible,
 :root[data-theme="light"] canvas:focus-visible{outline-color:#0369a1}
+
+/* See more sections */
+.see-more-bar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:.9rem 0 1.6rem}
+.see-more-count{color:var(--muted);font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase}
+.see-more-button,.see-more-less{cursor:pointer}
+.globe-panel .see-more-bar{margin:.6rem 0 .2rem}
+@media (max-width:640px){.see-more-bar{gap:.55rem}.see-more-button,.see-more-less{flex:1 1 auto;text-align:center}}

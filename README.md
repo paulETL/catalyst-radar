@@ -165,3 +165,14 @@ never email addresses.
 No public contact email is invented: set `window.CATALYST_CONTACT_EMAIL`
 in `frontend/config.js` once a real Catalyst Radar mailbox exists and the
 footer will show it as a mailto link alongside the form.
+
+## See more sections and reader intent
+
+Long lists never render in full: Hottest signals shows 6, each continent
+section on the world map shows 4, and More developments / World Watch show
+6, each expanding in batches of 6 via See more (Show less collapses).
+Expansions and signal opens post allowlisted labels only
+(event type, section, continent, category) to `POST /api/intent`, stored as
+daily aggregate counters in `intent_counts` — no IP, email, cookie or
+reader id. Aggregates appear in `/api/data-health` (`intent`) and on the
+data-health page, showing what readers actually ask to see.

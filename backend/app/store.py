@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL,
   topic TEXT NOT NULL DEFAULT 'general', message TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS intent_counts (
+  event_type TEXT NOT NULL, section TEXT NOT NULL DEFAULT '',
+  continent TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '',
+  day TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (event_type, section, continent, category, day)
+);
 CREATE TABLE IF NOT EXISTS watchlists (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT DEFAULT '',
   keywords_json TEXT NOT NULL DEFAULT '[]', categories_json TEXT NOT NULL DEFAULT '[]',
@@ -517,9 +523,37 @@ class Store:
         msgs = self.conn.execute("SELECT COUNT(*) c FROM contact_messages").fetchone()["c"]
         return {"events_total": total, "demo_events": demo,
                 "newsletter_subscribers": subs, "contact_messages": msgs,
+                "intent": self.intent_summary(),
                 "last_success_by_source": last_ok,
                 "recent_runs": runs, "generated_at": now_iso()}
 
+
+    # ---- Reader intent (aggregate only, no personal data) ----
+    def record_intent(self, event_type, section="", continent="", category="") -> dict:
+        """Count what readers ask to see more of.  Only the allowlisted
+        event/section/continent/category labels and the day are kept:
+        no IP, email, user agent, cookie or per-reader row ever exists."""
+        day = datetime.now(timezone.utc).date().isoformat()
+        self.conn.execute(
+            """INSERT INTO intent_counts (event_type,section,continent,category,day,count)
+               VALUES (?,?,?,?,?,1)
+               ON CONFLICT(event_type,section,continent,category,day)
+               DO UPDATE SET count=count+1""",
+            (event_type, section, continent, category, day))
+        self.conn.commit()
+        return {"status": "recorded"}
+
+    def intent_summary(self) -> dict:
+        def grouped(column):
+            return {r["k"]: r["c"] for r in self.conn.execute(
+                f"SELECT {column} k, SUM(count) c FROM intent_counts "
+                f"WHERE {column}<>'' GROUP BY {column} ORDER BY c DESC")}
+        total = self.conn.execute(
+            "SELECT COALESCE(SUM(count),0) c FROM intent_counts").fetchone()["c"]
+        return {"total": total, "by_event_type": grouped("event_type"),
+                "by_section": grouped("section"),
+                "by_continent": grouped("continent"),
+                "by_category": grouped("category")}
 
     # ---- Newsletter + contact (footer) ----
     def subscribe_newsletter(self, email, interests, countries, frequency) -> dict:

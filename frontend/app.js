@@ -93,6 +93,91 @@ async function api(path, opts) {
   if (!r.ok) throw new Error(`API ${r.status}`);
   return r.json();
 }
+/* Reader intent: aggregate labels only (section/continent/category).
+   No email, IP, cookie or reader id is sent or stored. */
+function trackIntent(event_type, section = "", continent = "", category = "") {
+  try {
+    const body = JSON.stringify({event_type, section, continent, category});
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(API + "/api/intent",
+        new Blob([body], {type: "application/json"}));
+    } else {
+      fetch(API + "/api/intent", {method: "POST", keepalive: true,
+        headers: {"Content-Type": "application/json"}, body}).catch(() => {});
+    }
+  } catch (e) { /* intent tracking must never break reading */ }
+}
+document.addEventListener("click", (event) => {
+  const link = event.target.closest('a[href^="#/event/"]');
+  if (!link) return;
+  const holder = link.closest("[data-continent]");
+  const sectionEl = link.closest("[data-intent-section]");
+  trackIntent("signal_open",
+    sectionEl ? sectionEl.dataset.intentSection : "briefing",
+    holder ? holder.dataset.continent : "",
+    holder ? (holder.dataset.category || "") : "");
+});
+/* See more sections: long lists render one batch at a time, so the page
+   stays short and each expansion tells us what readers want to see. */
+const SEE_MORE_BATCH = 6;
+const seeMoreRegistry = new Map();
+let seeMoreSeq = 0;
+function seeMoreList({items, renderItem, initial = 6, batch = SEE_MORE_BATCH,
+                      listTag = "ol", listClass = "ranked", label = "signals",
+                      section = "", continent = "", category = ""}) {
+  const id = `see-more-${++seeMoreSeq}`;
+  const shown = Math.min(initial, items.length);
+  seeMoreRegistry.set(id, {items, renderItem, initial, batch, shown,
+                           section, continent, category, label});
+  const controls = items.length > initial ? `
+    <div class="see-more-bar">
+      <span class="see-more-count" id="${id}-count">Showing ${shown} of ${items.length}</span>
+      <button type="button" class="button-quiet see-more-button" data-see-more-button
+        aria-expanded="false" aria-controls="${id}-list">See more ${esc(label)} (${items.length - shown} more)</button>
+      <button type="button" class="button-quiet see-more-less" data-see-less-button
+        aria-expanded="true" aria-controls="${id}-list" hidden>Show less</button>
+    </div>` : "";
+  return `<div class="see-more" data-see-more="${id}" data-intent-section="${esc(section)}">
+    <${listTag} class="${listClass}" id="${id}-list">${items.slice(0, shown).map((e, i) => renderItem(e, i)).join("")}</${listTag}>
+    ${controls}</div>`;
+}
+function bindSeeMore(root = document) {
+  root.querySelectorAll("[data-see-more]").forEach((wrap) => {
+    if (wrap.dataset.bound) return;
+    wrap.dataset.bound = "1";
+    const state = seeMoreRegistry.get(wrap.dataset.seeMore);
+    if (!state) return;
+    const list = wrap.querySelector('[id$="-list"]');
+    const moreBtn = wrap.querySelector("[data-see-more-button]");
+    const lessBtn = wrap.querySelector("[data-see-less-button]");
+    const count = wrap.querySelector(".see-more-count");
+    if (!list || !moreBtn) return;
+    const refresh = () => {
+      const remaining = state.items.length - state.shown;
+      if (count) count.textContent = `Showing ${state.shown} of ${state.items.length}`;
+      moreBtn.hidden = remaining <= 0;
+      moreBtn.textContent = `See more ${state.label} (${remaining} more)`;
+      moreBtn.setAttribute("aria-expanded", String(state.shown > state.initial));
+      if (lessBtn) lessBtn.hidden = state.shown <= state.initial;
+    };
+    moreBtn.onclick = () => {
+      const next = state.items.slice(state.shown, state.shown + state.batch);
+      list.insertAdjacentHTML("beforeend",
+        next.map((e, i) => state.renderItem(e, state.shown + i)).join(""));
+      state.shown += next.length;
+      bindSignalButtons(list);
+      refresh();
+      trackIntent("see_more", state.section, state.continent, state.category);
+    };
+    if (lessBtn) lessBtn.onclick = () => {
+      while (list.children.length > state.initial) list.lastElementChild.remove();
+      state.shown = state.initial;
+      refresh();
+      trackIntent("show_less", state.section, state.continent, state.category);
+    };
+    refresh();
+  });
+}
 /* Dark/light theme: saved choice wins, else system preference (set pre-paint
    in index.html). Toggle persists and notifies the globe. */
 (function initTheme(){
@@ -155,6 +240,7 @@ function setNav(page) {
   });
 }
 function loading(title, text) {
+  seeMoreRegistry.clear();
   app.innerHTML = `<section class="loading" aria-busy="true">
     <img class="loading-logo" src="logo.webp" alt="" width="72" height="72">
     <h2>${esc(title)}</h2><p>${esc(text)}</p>
@@ -206,7 +292,7 @@ function imageFigure(e, variant = "card", eager = false) {
   </figure>`;
 }
 function leadStory(e) {
-  return `<article class="lead">
+  return `<article class="lead" data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     <p class="kicker">Lead signal</p>
     ${imageFigure(e, "lead", true)}
     ${metaLine(e)}
@@ -220,7 +306,7 @@ function leadStory(e) {
   </article>`;
 }
 function rankedStory(e, index) {
-  return `<li>
+  return `<li data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     <div class="rank" aria-hidden="true">${index}</div>
     <article class="ranked-body">
       ${imageFigure(e, "thumb")}
@@ -238,7 +324,7 @@ function rankedStory(e, index) {
   </li>`;
 }
 function storyBlock(e) {
-  return `<article class="story">
+  return `<article class="story" data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     ${imageFigure(e, "card")}
     ${metaLine(e)}
     <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
@@ -292,7 +378,7 @@ function precisionLine(e){
 function selectedPanel(e){
   if(!e) return `<div class="selected-signal"><p class="kicker">Selected signal</p>
     <h2>No mapped signal selected</h2><p>Choose a glowing point or a signal from the list.</p></div>`;
-  return `<div class="selected-signal">
+  return `<div class="selected-signal" data-intent-section="selected_signal" data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     <p class="kicker">${esc(heatBand(e))} · ${esc(e.continent)}</p>
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
     <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${ago(e.occurred_at)}</p>
@@ -310,9 +396,16 @@ function selectedPanel(e){
     <a class="button-quiet signal-open" href="#/event/${esc(e.id)}">Open full briefing</a>
   </div>`;
 }
+function signalListItem(e, i) {
+  return `<li><button type="button" data-signal="${esc(e.id)}"
+      data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
+    <span class="signal-rank">${String(i+1).padStart(2,"0")}</span>
+    <span><strong>${esc(e.headline)}</strong><small>${esc(e.location)} · ${esc(e.continent)} · Heat ${e.heat.toFixed(1)}/10</small></span>
+  </button></li>`;
+}
 function globeHero(points, continents, heading = "The world, live. Nigeria in focus.") {
   const counts = Object.entries(continents || {}).sort((a,b)=>b[1]-a[1]);
-  const top = [...points].sort((a,b)=>b.heat-a.heat).slice(0,8);
+  const top = [...points].sort((a,b)=>b.heat-a.heat);
   return `<section class="globe-hero" aria-label="Worldwide event globe">
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-overlay globe-copy">
@@ -346,12 +439,9 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
         <span><i class="heat-monitored"></i>Monitored world signal</span>
       </div>
       <h2 class="signal-list-title">Hottest signals</h2>
-      <ol class="signal-list">
-        ${top.map((e,i)=>`<li><button type="button" data-signal="${esc(e.id)}">
-          <span class="signal-rank">${String(i+1).padStart(2,"0")}</span>
-          <span><strong>${esc(e.headline)}</strong><small>${esc(e.location)} · ${esc(e.continent)} · Heat ${e.heat.toFixed(1)}/10</small></span>
-        </button></li>`).join("")}
-      </ol>
+      ${seeMoreList({items: top, renderItem: signalListItem, initial: 6,
+                     listClass: "signal-list", label: "hottest signals",
+                     section: "hottest_signals"})}
       <p class="globe-help">Click a signal to fly to its reported location · Drag to move · Scroll or pinch to zoom to community level · Double-click a glow to open</p>
     </aside>
     <div class="globe-fallback" id="globe-fallback" hidden>
@@ -359,6 +449,21 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
       <p>The ranked signal list still works. Open any story from the list or briefing below.</p>
     </div>
   </section>`;
+}
+let globeContext = null;
+function bindSignalButtons(root = document){
+  if(!globeContext) return;
+  root.querySelectorAll("[data-signal]").forEach(btn=>{
+    if(btn.dataset.signalBound) return;
+    btn.dataset.signalBound="1";
+    btn.onclick=()=>{
+      const e=globeContext.byId.get(btn.dataset.signal);
+      if(!e) return;
+      globeContext.update(e,false);
+      trackIntent("signal_select","hottest_signals",e.continent,e.category || "");
+      if(globeInstance) globeInstance.focusPoint(e);
+    };
+  });
 }
 function mountGlobe(points){
   destroyGlobe();
@@ -379,14 +484,9 @@ function mountGlobe(points){
     if(fb) fb.hidden=false;
     stage.innerHTML=`<div class="globe-no-canvas"><strong>Worldwide signals</strong><span>${points.length} mapped developments across ${new Set(points.map(e=>e.continent)).size} regions.</span></div>`;
   }
-  document.querySelectorAll("[data-signal]").forEach(btn=>{
-    btn.onclick=()=>{
-      const e=byId.get(btn.dataset.signal);
-      if(!e) return;
-      update(e,false);
-      if(globeInstance) globeInstance.focusPoint(e);
-    };
-  });
+  globeContext={byId, update};
+  bindSignalButtons();
+  bindSeeMore();
   const pause=document.getElementById("globe-pause");
   if(pause) pause.onclick=()=>{
     if(!globeInstance) return;
@@ -490,15 +590,20 @@ async function viewFeed() {
         <ol class="ranked">${ranked.map((e, i) => rankedStory(e, i + 2)).join("")}</ol>
       </section>` : ""}
       ${more.length ? `<section>
-        <div class="section-head"><h2>More developments</h2><p>Still tracked, lower immediate importance</p></div>
-        <div class="more-grid">${more.map(storyBlock).join("")}</div>
+        <div class="section-head"><h2>More developments</h2><p>${more.length} tracked, lower immediate importance</p></div>
+        ${seeMoreList({items: more, renderItem: (e) => storyBlock(e), initial: 6,
+                       listTag: "div", listClass: "more-grid",
+                       label: "developments", section: "more_developments"})}
       </section>` : ""}
       ${worldWatch.length && !filtered ? `<section class="world-watch">
         <div class="section-head"><h2>World Watch</h2><p>Major abroad, kept out of the main Nigeria briefing</p></div>
         <p class="dek">These signals appear on the globe because coverage is worldwide. They stay out of the Nigeria briefing until a direct consequence is established.</p>
-        <div class="more-grid">${worldWatch.map(storyBlock).join("")}</div>
+        ${seeMoreList({items: worldWatch, renderItem: (e) => storyBlock(e), initial: 6,
+                       listTag: "div", listClass: "more-grid",
+                       label: "World Watch signals", section: "world_watch"})}
       </section>` : ""}`;
     mountGlobe(points);
+    bindSeeMore();
     bindSearch();
   } catch {
     statusLine.textContent = "Live reporting could not be loaded. Showing clearly labelled examples only.";
@@ -587,9 +692,11 @@ async function viewImpact() {
         : `<section class="empty"><h2>No clear exposure yet</h2><p>The current briefing does not point to pressure in a specific area.</p></section>`}
       <section>
         <div class="section-head"><h2>Stories driving this reading</h2><p>Highest importance for Nigeria first</p></div>
-        ${events.length ? `<ol class="ranked">${events.slice(0, 12).map((e, i) => rankedStory(e, i + 1)).join("")}</ol>`
+        ${events.length ? seeMoreList({items: events, renderItem: (e, i) => rankedStory(e, i + 1),
+            initial: 6, label: "stories", section: "impact"})
           : "<p>No stories are available yet.</p>"}
       </section>`;
+    bindSeeMore();
   } catch {
     statusLine.textContent = "Nigeria exposure could not be loaded.";
     app.innerHTML = errorBox("Exposure page unavailable", "We could not reach the data service. Please try again shortly.");
@@ -613,11 +720,15 @@ async function viewMap() {
       </section>
       ${Object.entries(byContinent).sort((a,b)=>b[1].length-a[1].length).map(([continent, items]) => `
         <section>
-          <div class="section-head"><h2>${esc(continent)}</h2><p>${items.length} mapped ${items.length===1?"signal":"signals"}</p></div>
-          <ol class="ranked">${items.slice(0,10).map((e,i)=>rankedStory(e,i+1)).join("")}</ol>
+          <div class="section-head"><h2>${esc(continent)}</h2><p>${items.length} mapped ${items.length===1?"signal":"signals"} · hottest first</p></div>
+          ${seeMoreList({items: [...items].sort((a,b)=>b.heat-a.heat),
+                         renderItem: (e, i) => rankedStory(e, i + 1), initial: 4,
+                         label: `${continent} signals`, section: "map_continent",
+                         continent})}
         </section>`).join("")}
       ${points.length ? "" : `<section class="empty"><h2>No mapped signals yet</h2><p>Stories without a reliable location stay in the briefing but off the globe.</p></section>`}`;
     mountGlobe(points);
+    bindSeeMore();
   } catch {
     statusLine.textContent = "Globe data could not be loaded.";
     app.innerHTML = errorBox("Globe unavailable", "We could not load worldwide event locations.");
@@ -760,7 +871,16 @@ async function viewHealth() {
           <td class="${r.status === "ok" ? "ok" : "failed"}">${r.status === "ok" ? "Worked" : "Failed"}</td>
           <td>${r.fetched}</td><td>${r.stored}</td><td>${r.finished_at ? fullDate(r.finished_at) : "Still running"}</td>
         </tr>`).join("")}</tbody></table>
-      <p class="byline">One source failing does not stop the others. Duplicate reports from the same article are grouped before they reach the briefing.</p>`;
+      <p class="byline">One source failing does not stop the others. Duplicate reports from the same article are grouped before they reach the briefing.</p>
+      ${d.intent && d.intent.total ? `<h2>What readers ask to see</h2>
+      <p class="byline">Aggregate See more and signal-open counts only. No reader is identified.</p>
+      <table class="health-table"><thead><tr><th>Section</th><th>Requests</th></tr></thead>
+      <tbody>${Object.entries(d.intent.by_section || {}).map(([k, v]) =>
+        `<tr><td>${esc(k.replaceAll("_", " "))}</td><td>${v}</td></tr>`).join("")}</tbody></table>
+      ${Object.keys(d.intent.by_continent || {}).length ? `<table class="health-table">
+      <thead><tr><th>Continent</th><th>Requests</th></tr></thead>
+      <tbody>${Object.entries(d.intent.by_continent).map(([k, v]) =>
+        `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")}</tbody></table>` : ""}` : ""}`;
   } catch {
     app.innerHTML = errorBox("Data health unavailable", "We could not reach the data service to check freshness.");
   }

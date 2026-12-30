@@ -1,7 +1,7 @@
 from __future__ import annotations
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 import re
 from .config import settings
 from .ingest import run_ingestion
@@ -142,6 +142,48 @@ class ContactIn(BaseModel):
         if v not in ("general","correction","partnership","press","technical"):
             raise ValueError("Choose a topic")
         return v
+
+INTENT_EVENT_TYPES = {"see_more", "show_less", "signal_select", "signal_open"}
+INTENT_SECTIONS = {"", "hottest_signals", "map_continent", "more_developments",
+                   "world_watch", "briefing", "selected_signal", "impact"}
+INTENT_CONTINENTS = {"", "Africa", "Asia", "Europe", "North America",
+                     "South America", "Oceania", "Antarctica", "World"}
+INTENT_CATEGORIES = {"", "energy", "economy", "conflict", "disaster", "health",
+                     "politics", "transport", "food", "technology", "world"}
+
+class IntentIn(BaseModel):
+    """Privacy-light reader intent: allowlisted labels only.  Extra fields
+    (email, IP, user agent, ids) are rejected, never stored."""
+    model_config = ConfigDict(extra="forbid")
+    event_type: str = Field(max_length=32)
+    section: str = Field(default="", max_length=32)
+    continent: str = Field(default="", max_length=32)
+    category: str = Field(default="", max_length=32)
+    @field_validator("event_type")
+    @classmethod
+    def check_event_type(cls, v):
+        if v not in INTENT_EVENT_TYPES: raise ValueError("Unknown intent event")
+        return v
+    @field_validator("section")
+    @classmethod
+    def check_section(cls, v):
+        if v not in INTENT_SECTIONS: raise ValueError("Unknown section")
+        return v
+    @field_validator("continent")
+    @classmethod
+    def check_continent(cls, v):
+        if v not in INTENT_CONTINENTS: raise ValueError("Unknown continent")
+        return v
+    @field_validator("category")
+    @classmethod
+    def check_category(cls, v):
+        if v not in INTENT_CATEGORIES: raise ValueError("Unknown category")
+        return v
+
+@app.post("/api/intent", status_code=202)
+def record_intent(body: IntentIn):
+    return store.record_intent(body.event_type, body.section,
+                               body.continent, body.category)
 
 @app.post("/api/newsletter", status_code=201)
 def subscribe_newsletter(body: NewsletterIn):
