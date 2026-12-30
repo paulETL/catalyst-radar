@@ -14,6 +14,7 @@ from .editorial import (NIGERIA_PLACES, WEST_AFRICA, editorial_scope,
                         is_truncated_headline, repair_headline)
 from .scoring import categorize, score_event, rank_score
 from .geography import detect_place as _geo_detect_place, locate_event
+from .coherence import headlines_same_story, summary_coherent
 from .images import choose_image, normalise_image
 
 UA = {"User-Agent": "CatalystRadar/1.0 (Nigeria-impact event radar; contact via site)"}
@@ -426,6 +427,8 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
                 f" {description}" if description else "")
         elif title.lower() not in summary.lower() and len(summary) < 180:
             summary = f"{title}. {summary}"
+        if summary and not summary_coherent(title, summary, location=""):
+            summary = f"{publisher} reports: {title[0].lower() + title[1:]}."
         category = categorize(f"{title} {summary} {' '.join(categories)}")
         if category == "world":
             cat_text = " ".join(categories).lower()
@@ -441,7 +444,8 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
               "source": f"RSS: {publisher}", "url": url, "mentions": 1,
               "publisher": publisher, "feed_categories": categories}
         ev.update(choose_image(
-            _rss_image_candidates(item, raw_html), base_url=url,
+            [{**c, "source_headline": title}
+             for c in _rss_image_candidates(item, raw_html)], base_url=url,
             publisher=publisher, headline=title, location=region))
         _finalise(ev, mentions=1)
         scope, _reason, why = editorial_scope(
@@ -537,8 +541,10 @@ def extract_article_image(page_html: str, base_url: str = "",
                 "height": height.group(1) if height else "",
                 "caption": caption.group(1) if caption else "",
             })
-    return choose_image(candidates, base_url=base_url, publisher=publisher,
-                        headline=headline, location=location)
+    return choose_image(
+        [{**c, "source_headline": headline} for c in candidates],
+        base_url=base_url, publisher=publisher,
+        headline=headline, location=location)
 
 def robots_allows(robots_text: str, path: str, agent: str = "CatalystRadar") -> bool:
     """Small robots.txt check for our agent / wildcard groups."""
@@ -663,13 +669,24 @@ async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
                 await asyncio.sleep(0.2)  # polite, sequential fetching
             except Exception:
                 continue  # enrichment failure never loses the RSS item
+        # Article metadata must belong to this story.  A redirect, wrong
+        # cache entry or mismatched og:title must not supply summary/image.
+        if article_title and not is_truncated_headline(ev.get("title", "")) and not headlines_same_story(
+                ev.get("title", ""), article_title, location_a=ev.get("region", "")):
+            description = ""
+            article_image = {}
+        if description and not summary_coherent(
+                ev.get("title", ""), description, location=ev.get("region", "")):
+            description = ""
         if article_image.get("image_url"):
             best = choose_image(
                 [{"url": ev.get("image_url", ""), "source": "media:content",
+                  "source_headline": ev.get("title", ""),
                   "credit": ev.get("image_source", ""), "alt": ev.get("image_alt", ""),
                   "caption": ev.get("image_caption", ""),
                   "width": ev.get("image_width"), "height": ev.get("image_height")},
                  {"url": article_image["image_url"], "source": "og:image",
+                  "source_headline": article_title or ev.get("title", ""),
                   "credit": article_image.get("image_source", ""),
                   "alt": article_image.get("image_alt", ""),
                   "caption": article_image.get("image_caption", ""),

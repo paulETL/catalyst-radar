@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 import httpx  # noqa: E402
 from app.config import settings  # noqa: E402
+from app.coherence import headlines_same_story  # noqa: E402
+from app.presentation import headline_from_url  # noqa: E402
 from app.sources import enrich_rss_events  # noqa: E402
 from app.store import Store  # noqa: E402
 
@@ -31,13 +33,29 @@ async def main(max_articles: int = 60) -> dict:
     for row in rows:
         raw = store._raw(row)
         sources = raw.get("sources") or []
-        url = next((s.get("url") for s in sources if s.get("url")), "")
+        # Only backfill from an article that is demonstrably this story.
+        # A contaminated row may carry AEDC/Wike source links under an
+        # Owerri headline; fetching the first link caused the wrong image.
+        url = ""
+        chosen_source = None
+        for source in sources:
+            candidate_url = source.get("url") or ""
+            if not candidate_url:
+                continue
+            slug_headline = headline_from_url(candidate_url)
+            source_title = source.get("title") or slug_headline
+            if source_title and headlines_same_story(
+                    raw.get("title", ""), source_title,
+                    location_a=raw.get("region", "")):
+                url = candidate_url
+                chosen_source = source
+                break
         if not url:
             continue
         events.append({
             **raw, "url": url, "briefing_scope": "main",
-            "publisher": (sources[0].get("publisher") if sources else ""),
-            "source": (sources[0].get("name") if sources else ""),
+            "publisher": (chosen_source.get("publisher") if chosen_source else ""),
+            "source": (chosen_source.get("name") if chosen_source else ""),
         })
     async with httpx.AsyncClient(timeout=settings.http_timeout,
                                  follow_redirects=True) as client:

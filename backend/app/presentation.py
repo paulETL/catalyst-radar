@@ -18,6 +18,7 @@ from .editorial import (calibrate_scores, editorial_scope, is_truncated_headline
 from .scoring import affected_sectors, categorize
 from .geography import locate_event
 from .images import event_image
+from .coherence import headlines_same_story, summary_coherent
 
 # GDELT uses FIPS-style codes (NI = Nigeria, LY = Libya); other feeds may use
 # ISO codes or names.  Cover the countries most likely to matter to this
@@ -364,13 +365,31 @@ def present_event(event: dict) -> dict:
         location, country = "Location unclear", ""
     # If region was only a code, location falls back to the country name.
     headline = readable_title({**e, "sources": presented_sources})
+    # A merged/contaminated row can carry sources for entirely different
+    # articles.  A source whose URL slug is a different story must not supply
+    # attribution, corroboration, summary or image for this headline.
+    coherent_sources = []
+    for item in presented_sources:
+        slug_headline = headline_from_url(item.get("url", ""))
+        if slug_headline and not headlines_same_story(
+                headline, slug_headline, location_a=location):
+            continue
+        coherent_sources.append(item)
+    if coherent_sources:
+        presented_sources = coherent_sources
+        e["sources"] = presented_sources
+    # Validate summary before it can drive category, sectors, geography,
+    # scores or why-it-matters.  Contaminated copy is discarded outright.
+    raw_summary_early = (e.get("summary") or "").strip()
+    if raw_summary_early and not JARGON.search(raw_summary_early) and not e.get("is_demo"):
+        if not summary_coherent(headline, raw_summary_early, location=location):
+            e["summary"] = ""
     # Old coded rows often say "politics" for health/power stories because the
     # stored title was generic. Re-derive from the readable headline.
     derived_category = categorize(headline)
     if e.get("category") in ("politics", "world") and derived_category != "world":
         e["category"] = derived_category
-    sectors = sorted(set(e.get("affected_sectors") or []) |
-                     set(affected_sectors(f"{headline} {e.get('summary','')}")))
+    sectors = sorted(set(affected_sectors(f"{headline} {e.get('summary','')}")))
     if not sectors:
         sectors = {"energy": ["fuel_energy"], "economy": ["fx_currency"],
                    "conflict": ["security"], "disaster": ["weather_flooding"],
@@ -430,19 +449,12 @@ def present_event(event: dict) -> dict:
         status_note += " The feed placed this story in Nigeria, but the headline does not support that location."
     publisher = publisher_names[0] if publisher_names else "the source"
     raw_summary = (e.get("summary") or "").strip()
-    # Guard against contaminated merged rows: e.g. a Kaduna ambush headline
-    # carrying a Lake Chad/Cameroon summary from another article.  A summary
-    # whose numbers or border geography contradict the headline/location is
-    # discarded rather than allowed to drive the Nigeria-impact line.
-    if raw_summary:
-        head_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", headline))
-        first_sentence = re.split(r"(?<=[.!?])\s+", raw_summary)[0]
-        summary_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", first_sentence))
-        border_pattern = r"\b(border|frontier|Lake Chad|Cameroon|Cameroonian)\b"
-        summary_border = bool(re.search(border_pattern, raw_summary, re.I))
-        headline_border = bool(re.search(border_pattern, f"{headline} {location}", re.I))
-        if (head_numbers and summary_numbers and not (head_numbers & summary_numbers)) or \
-                (summary_border and not headline_border):
+    # Guard against contaminated merged rows: a summary must demonstrably
+    # belong to this headline (shared subject/entity/place/number/topic),
+    # not merely avoid a number/border contradiction.  Owerri crash +
+    # Wike/Abuja summary and Kaduna + Lake Chad summary are discarded.
+    if raw_summary and not JARGON.search(raw_summary) and not e.get("is_demo"):
+        if not summary_coherent(headline, raw_summary, location=location):
             raw_summary = ""
     raw_summary = re.sub(r"\s*Details are provisional until stronger confirmation arrives\.?$", "", raw_summary)
     raw_summary = re.sub(r"\s*The post .*? appeared first on .*?$", "", raw_summary, flags=re.I|re.S).strip()
@@ -659,46 +671,15 @@ def _same_story(a: dict, b: dict, fa: dict | None = None, fb: dict | None = None
     if "earthquake" in ha and "earthquake" in hb:
         if fa["magnitude"] and fb["magnitude"] and fa["magnitude"] != fb["magnitude"]:
             return False
-    ta, tb = fa["tokens"], fb["tokens"]
-    if not ta or not tb:
-        return False
-    shared = ta & tb
-    if len(shared) < 2:
-        # Every corroboration rule below needs at least two shared tokens,
-        # except entity+violence, which still needs a shared violence token
-        # plus a shared entity; entity blocking supplies those pairs and
-        # they are checked here.
-        violence = {"attack","killing","killed","ambush","massacre"}
-        shared_entities = fa["entities"] & fb["entities"]
-        return bool(shared_entities - {"nigeria","kaduna","lagos","abuja"}
-                    and (ta & violence) and (tb & violence))
-    jaccard = len(shared) / len(ta | tb)
-    containment = len(shared) / min(len(ta), len(tb))
-    numbers_a, numbers_b = fa["numbers"], fb["numbers"]
-    # Named-entity corroboration: XEJet+Owerri, Seyi+Vibez+concert.
-    # Institutions/topics alone (INEC, budget, election) never merge stories,
-    # and different headline numbers or different Nigerian states block it.
-    if numbers_a and numbers_b and not (numbers_a & numbers_b):
-        return False
-    states_a, states_b = fa["states"], fb["states"]
-    if states_a and states_b and not (states_a & states_b):
-        return False
-    shared_entities = fa["entities"] & fb["entities"]
-    distinctive = {t for t in shared if t not in _SIM_GENERIC and len(t) >= 4}
-    if len(shared_entities) >= 2 and len(shared) >= 3:
-        return True
-    # Same place + same event type within 72h (Owerri crash reports).
-    place_tokens = {"owerri","lagos","abuja","kaduna","benue","jos","kano"}
-    if (shared & place_tokens) and (shared & {"crash","attack","ambush","stampede"}):
-        return True
-    violence = {"attack","killing","killed","ambush","massacre"}
-    if shared_entities - {"nigeria","kaduna","lagos","abuja"} and (ta & violence) and (tb & violence):
-        return True
-    if len(distinctive) >= 3 and len(shared) >= 4:
-        return True
-    if len(shared) >= 4 and jaccard >= 0.35:
-        return True
-    return (len(shared) >= 3 and jaccard >= 0.42) or (len(shared) >= 4 and containment >= 0.68)
+    # Cross-publisher merging requires strong headline agreement: shared
+    # distinctive subject plus entity/place/number/topic anchors.  Same
+    # publisher, same country, vague politics/transport/security vocabulary
+    # or a shared institution never merges different stories.
+    return headlines_same_story(
+        a.get("headline") or a.get("title", ""),
+        b.get("headline") or b.get("title", ""),
+        location_a=a.get("location_label") or a.get("region", ""),
+        location_b=b.get("location_label") or b.get("region", ""))
 
 
 def _candidate_pairs(features: list[dict]) -> set[tuple[int, int]]:
@@ -788,10 +769,11 @@ def merge_presented(events: list[dict]) -> list[dict]:
         cur["sources"] = all_sources
         # Richest factual summary wins; clearest headline wins.
         richest = max(group, key=lambda e: len(e.get("plain_summary", "")))
-        richest_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", richest.get("headline", "")))
-        cur_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", cur.get("headline", "")))
-        summary_compatible = not (richest_numbers and cur_numbers
-                                  and not (richest_numbers & cur_numbers))
+        # Never borrow a summary across headlines unless it is coherent with
+        # the chosen headline itself.
+        summary_compatible = summary_coherent(
+            cur.get("headline", ""), richest.get("plain_summary", ""),
+            location=cur.get("location_label") or cur.get("region", ""))
         if summary_compatible and len(richest["plain_summary"]) > len(cur["plain_summary"]) + 30:
             cur["plain_summary"] = cur["summary"] = cur["what_happened"] = richest["plain_summary"]
         for field in ("severity", "nigeria_impact", "confidence"):

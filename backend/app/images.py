@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import html as html_lib
 import re
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
+
+from .coherence import image_coherent, is_logo_like_image
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif")
 _BAD_MARKERS = (
@@ -132,6 +134,18 @@ def normalise_image(candidate: dict | None, *, base_url: str = "",
     source = str(candidate.get("source") or candidate.get("image_source") or "")
     if image_score(url, width, height, source=source) <= 0:
         return empty
+    alt_raw = str(candidate.get("alt") or candidate.get("image_alt") or "")
+    caption_raw = str(candidate.get("caption") or candidate.get("image_caption") or "")
+    if is_logo_like_image(url, alt_raw, caption_raw, headline):
+        return empty
+    # When caller knows the story, descriptive metadata/filename must not
+    # describe a different story.  Neutral metadata is allowed here because
+    # provenance is checked by event_image/choose_image callers that know
+    # which article supplied the candidate.
+    if headline and (alt_raw or caption_raw) and not candidate.get("source_headline"):
+        if not image_coherent(headline, url=url, alt=alt_raw,
+                              caption=caption_raw, location=location):
+            return empty
     width = width or _dimension_from_url(url, _WIDTH_PARAMS)
     height = height or _dimension_from_url(url, _HEIGHT_PARAMS)
     alt = re.sub(r"\s+", " ", html_lib.unescape(str(
@@ -174,6 +188,14 @@ def choose_image(candidates: list[dict], *, base_url: str = "",
         if not raw_url or raw_url in seen:
             continue
         seen.add(raw_url)
+        if headline and candidate.get("source_headline"):
+            if not image_coherent(
+                    headline, url=raw_url,
+                    alt=str(candidate.get("alt") or candidate.get("image_alt") or ""),
+                    caption=str(candidate.get("caption") or candidate.get("image_caption") or ""),
+                    location=location,
+                    source_headline=str(candidate.get("source_headline") or "")):
+                continue
         normalised = normalise_image(
             candidate, base_url=base_url, publisher=publisher,
             headline=headline, location=location)
@@ -187,28 +209,88 @@ def choose_image(candidates: list[dict], *, base_url: str = "",
     return best or normalise_image(None)
 
 
+def _slug_headline(url: str = "") -> str:
+    """Readable-ish headline text from an article URL slug, or ''."""
+    path = unquote(urlparse(url or "").path).strip("/")
+    if not path:
+        return ""
+    slug = path.rsplit("/", 1)[-1]
+    slug = re.sub(r"\.(html?|php|aspx?)$", "", slug, flags=re.I)
+    words = [w for w in re.split(r"[-_]+", slug) if w]
+    while words and words[0].isdigit() and len(words[0]) >= 4:
+        words.pop(0)
+    alpha = [w for w in words if any(c.isalpha() for c in w)]
+    if len(alpha) < 4:
+        return ""
+    return " ".join(words)
+
+
 def event_image(event: dict, *, headline: str = "", location: str = "") -> dict:
-    """Best image for a presented event, including per-source images."""
+    """Best image for a presented event, tied to a coherent source article.
+
+    An image may only be borrowed from a source whose article slug is the
+    same story as the presented headline.  A top-level image with no matching
+    coherent source is rejected when sources exist: that is exactly how a
+    merged row ended up showing an AEDC logo on an Owerri crash story.
+    Prefer the branded fallback over a wrong photograph.
+    """
+    headline = headline or event.get("headline") or event.get("title", "")
+    location = location or event.get("location_label") or event.get("region", "")
+    sources = event.get("sources") or []
     candidates: list[dict] = []
-    if event.get("image_url"):
+    source_image_urls: set[str] = set()
+    for source in sources:
+        if not source.get("image_url"):
+            continue
+        clean = clean_image_url(source.get("image_url"))
+        if clean:
+            source_image_urls.add(clean)
         candidates.append({
-            "url": event.get("image_url"), "source": event.get("image_source", ""),
-            "credit": event.get("image_source", ""), "alt": event.get("image_alt", ""),
-            "caption": event.get("image_caption", ""),
-            "width": event.get("image_width"), "height": event.get("image_height"),
+            "url": source.get("image_url"), "source": source.get("image_kind", ""),
+            "credit": source.get("publisher") or source.get("image_source", ""),
+            "alt": source.get("image_alt", ""),
+            "caption": source.get("image_caption", ""),
+            "width": source.get("image_width"), "height": source.get("image_height"),
+            "source_headline": _slug_headline(source.get("url", "")),
+            "source_url": source.get("url", ""),
         })
-    for source in event.get("sources") or []:
-        if source.get("image_url"):
-            candidates.append({
-                "url": source.get("image_url"), "source": source.get("image_kind", ""),
-                "credit": source.get("publisher") or source.get("image_source", ""),
-                "alt": source.get("image_alt", ""),
-                "caption": source.get("image_caption", ""),
-                "width": source.get("image_width"), "height": source.get("image_height"),
-            })
+    if event.get("image_url"):
+        top_url = clean_image_url(event.get("image_url"))
+        matching = next((c for c in candidates
+                         if clean_image_url(c.get("url", "")) == top_url), None)
+        if matching is None:
+            # No provenance in sources.  Only trust it when there are no
+            # sources to contradict it and its metadata is coherent.
+            if not sources:
+                candidates.append({
+                    "url": event.get("image_url"),
+                    "source": event.get("image_source", ""),
+                    "credit": event.get("image_source", ""),
+                    "alt": event.get("image_alt", ""),
+                    "caption": event.get("image_caption", ""),
+                    "width": event.get("image_width"),
+                    "height": event.get("image_height"),
+                })
+        # If matching exists it is already a candidate with provenance.
     publisher = ""
     if event.get("publisher_names"):
         publisher = event["publisher_names"][0]
-    return choose_image(candidates, publisher=publisher,
-                        headline=headline or event.get("headline") or event.get("title", ""),
-                        location=location or event.get("location_label") or event.get("region", ""))
+    # Final gate: every candidate must be coherent with the headline.
+    gated = []
+    for candidate in candidates:
+        if image_coherent(
+                headline, url=candidate.get("url", ""),
+                alt=candidate.get("alt", ""), caption=candidate.get("caption", ""),
+                location=location,
+                source_headline=candidate.get("source_headline", "")):
+            gated.append(candidate)
+        elif not candidate.get("source_headline") and not sources:
+            # Neutral-metadata image with no sources: metadata coherence was
+            # already checked in normalise_image; allow only if not logo-like
+            # and alt/caption do not describe another story.
+            if not is_logo_like_image(candidate.get("url", ""),
+                                      candidate.get("alt", ""),
+                                      candidate.get("caption", ""), headline):
+                gated.append(candidate)
+    return choose_image(gated, publisher=publisher,
+                        headline=headline, location=location)

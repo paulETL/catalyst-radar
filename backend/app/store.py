@@ -3,6 +3,7 @@ import hashlib, json, re, sqlite3, time
 from datetime import datetime, timezone
 from pathlib import Path
 from .editorial import briefing_order
+from .coherence import headlines_same_story, summary_coherent
 from .images import choose_image
 from .presentation import SECTOR_LABELS, _same_story, merge_presented, present_event, story_identity
 
@@ -148,7 +149,20 @@ class Store:
             for cand in self.conn.execute(
                     "SELECT * FROM events WHERE title=? AND category=? ORDER BY rank_score DESC LIMIT 20",
                     (ev["title"], ev["category"])):
-                if str(cand["occurred_at"])[:10] == str(ev["occurred_at"])[:10]:
+                if str(cand["occurred_at"])[:10] != str(ev["occurred_at"])[:10]:
+                    continue
+                # Identical generic titles are not proof of one story.
+                cand_raw = self._raw(cand)
+                same_url = bool(ev.get("url")) and any(
+                    s.get("url") == ev["url"] for s in cand_raw.get("sources", []))
+                if same_url or (
+                        headlines_same_story(ev["title"], cand["title"],
+                                             location_a=ev.get("region", ""),
+                                             location_b=cand["region"])
+                        and (summary_coherent(ev["title"], cand["summary"] or "",
+                                              location=ev.get("region", ""))
+                             or summary_coherent(cand["title"], ev.get("summary", ""),
+                                                 location=cand["region"]))):
                     row = cand; key = cand["cluster_key"]; break
         if row is None:
             # Cross-publisher corroboration: similar headline, same story.
@@ -169,6 +183,7 @@ class Store:
                     row = cand; key = cand["cluster_key"]; break
         ts = now_iso()
         src = {"name": ev["source"], "url": ev.get("url", ""), "seen_at": ts, "publisher": ev.get("publisher", ""),
+               "title": ev.get("title", ""), "summary": ev.get("summary", ""),
                "image_url": ev.get("image_url", ""), "image_source": ev.get("image_source", ""),
                "image_alt": ev.get("image_alt", ""), "image_caption": ev.get("image_caption", ""),
                "image_width": ev.get("image_width", 0), "image_height": ev.get("image_height", 0)}
@@ -207,11 +222,32 @@ class Store:
             timeline.append({"at": ts, "note": note})
         new_conf = min(0.98, row["confidence"] + 0.05)
         label = "high" if new_conf >= 0.75 else "medium" if new_conf >= 0.5 else "low"
-        # Prefer the readable headline/summary and a specific category.
-        title = ev["title"] if len(ev["title"]) >= len(row["title"]) else row["title"]
-        summary = ev.get("summary", "") if len(ev.get("summary", "")) > len(row["summary"] or "") else row["summary"]
+        # Title and summary are chosen as a coherent pair, never independently
+        # by length.  Independent longest-title/longest-summary selection is
+        # how an Owerri headline acquired a Wike/Abuja summary.
+        row_pair_ok = summary_coherent(row["title"], row["summary"] or "",
+                                       location=row["region"])
+        ev_pair_ok = summary_coherent(ev["title"], ev.get("summary", ""),
+                                      location=ev.get("region", ""))
+        if ev_pair_ok and (not row_pair_ok
+                           or len(ev.get("summary", "")) > len(row["summary"] or "")):
+            title, summary = ev["title"], ev.get("summary", "")
+            chosen_why, chosen_watch = ev.get("why_it_matters", ""), ev.get("watch_next", "")
+        elif row_pair_ok:
+            title, summary = row["title"], row["summary"] or ""
+            chosen_why, chosen_watch = row["why_it_matters"], row["watch_next"]
+        elif ev_pair_ok:
+            title, summary = ev["title"], ev.get("summary", "")
+            chosen_why, chosen_watch = ev.get("why_it_matters", ""), ev.get("watch_next", "")
+        else:
+            # Neither pair is trustworthy: keep the stronger headline with no
+            # borrowed summary; presentation will use a headline-only summary.
+            title = ev["title"] if len(ev["title"]) >= len(row["title"]) else row["title"]
+            summary = ""
+            chosen_why = chosen_watch = ""
         category = ev["category"] if row["category"] in ("world", "politics") else row["category"]
-        sectors = sorted(set(json.loads(row["sectors_json"])) | set(ev.get("affected_sectors", [])))
+        from .scoring import affected_sectors as _sectors_for
+        sectors = sorted(set(_sectors_for(f"{title} {summary}")))
         # Backfill/upgrade the report image when a later fetch finds one.
         row_keys = row.keys()
         best_image = choose_image([
@@ -221,11 +257,11 @@ class Store:
              "caption": row["image_caption"] if "image_caption" in row_keys else "",
              "width": row["image_width"] if "image_width" in row_keys else 0,
              "height": row["image_height"] if "image_height" in row_keys else 0,
-             "source": "media:content"},
+             "source": "media:content", "source_headline": row["title"]},
             {"url": ev.get("image_url", ""), "credit": ev.get("image_source", ""),
              "alt": ev.get("image_alt", ""), "caption": ev.get("image_caption", ""),
              "width": ev.get("image_width", 0), "height": ev.get("image_height", 0),
-             "source": "og:image"}],
+             "source": "og:image", "source_headline": ev["title"]}],
             publisher=ev.get("publisher", ""), headline=title,
             location=ev.get("region", ""))
         self.conn.execute(
@@ -240,8 +276,7 @@ class Store:
              ev["severity"], ev["nigeria_impact"], ev.get("rank_score", 0),
              round(new_conf, 2), label,
              json.dumps(sources[-20:]), json.dumps(sectors), json.dumps(timeline[-30:]),
-             ev.get("why_it_matters", "") or row["why_it_matters"],
-             ev.get("watch_next", "") or row["watch_next"],
+             chosen_why, chosen_watch,
              best_image.get("image_url", ""), best_image.get("image_source", ""),
              best_image.get("image_alt", ""), best_image.get("image_caption", ""),
              int(best_image.get("image_width") or 0),
