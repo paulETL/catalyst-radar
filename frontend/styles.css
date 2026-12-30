@@ -274,7 +274,7 @@ button{font:inherit;min-height:44px}
   .pulse-dot{animation:none}
 }
 
-/* ---- Brand system: eagle watchdog + radar orbit ---- */
+/* ---- Brand system: globe sonar logo ---- */
 :root{--brand-gold:#facc15;--brand-cyan:#40c4ff;--brand-green:#34d399;--brand-ink:#04070d}
 html,body{overflow-x:hidden;max-width:100%}
 .brand{gap:.75rem}
@@ -386,4 +386,46 @@ a.signal-open{display:block;text-align:center}
 @media (max-width:480px){
   .ranked-body{grid-template-columns:1fr}
   .report-image-thumb{aspect-ratio:16/9}
+}
+
+/* ---- Proper footer: about, vision, contact, tailored newsletter ---- */
+.site-footer{display:block;max-width:none;margin:0;padding:0;color:var(--text-2);
+  background:linear-gradient(180deg,rgba(13,29,51,.55),#04070d 38%);
+  border-top:1px solid var(--line-strong)}
+.footer-main{max-width:1440px;margin:0 auto;padding:3rem 1.25rem 2.4rem;
+  display:grid;grid-template-columns:1.25fr 1fr 1fr 1.15fr;gap:2.4rem}
+.footer-col h2{font-family:var(--mono);font-size:.78rem;font-weight:800;letter-spacing:.24em;
+  text-transform:uppercase;color:var(--gold);margin:.2rem 0 1rem}
+.footer-col p{margin:0 0 .9rem;font-size:.95rem}
+.footer-brand{margin:0 0 1.1rem}
+.footer-links{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1.2rem}
+.footer-links a{text-decoration:none;color:var(--text-2);font-size:.82rem;font-weight:650;
+  border:1px solid var(--line);border-radius:999px;padding:.42rem .75rem}
+.footer-links a:hover{color:#02131f;background:var(--cyan);border-color:var(--cyan)}
+.footer-form{display:grid;gap:.75rem}
+.footer-form label{display:grid;gap:.32rem;font-size:.84rem;font-weight:650;color:var(--text-2)}
+.footer-form input,.footer-form select,.footer-form textarea{width:100%;
+  background:rgba(4,12,22,.85);border:1px solid var(--line-strong);border-radius:10px;
+  color:var(--text);padding:.62rem .75rem;font:inherit;font-size:.92rem}
+.footer-form textarea{resize:vertical}
+.footer-form input:focus,.footer-form select:focus,.footer-form textarea:focus{
+  outline:2px solid var(--cyan);outline-offset:1px;border-color:var(--cyan)}
+.chip-field{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:.42rem}
+.chip-field legend{font-size:.84rem;font-weight:650;color:var(--text-2);margin-bottom:.45rem}
+.chip{display:inline-flex!important;align-items:center;gap:.38rem;cursor:pointer;
+  border:1px solid var(--line);border-radius:999px;padding:.36rem .68rem;font-size:.8rem!important}
+.chip input{width:auto!important;accent-color:var(--cyan);margin:0}
+.chip:has(input:checked){background:var(--cyan);color:#02131f;border-color:var(--cyan)}
+.footer-form .button-primary{justify-self:start}
+.footer-form button:disabled{opacity:.55;cursor:wait}
+.form-status{margin:0;font-size:.88rem;min-height:1.2em}
+.footer-bar{border-top:1px solid var(--line);max-width:1440px;margin:0 auto;
+  padding:1.1rem 1.25rem 1.5rem;display:flex;flex-wrap:wrap;gap:.4rem 2rem;
+  justify-content:space-between;align-items:baseline}
+.footer-bar p{margin:0;font-size:.88rem}
+@media (max-width:1100px){.footer-main{grid-template-columns:1fr 1fr}}
+@media (max-width:620px){
+  .footer-main{grid-template-columns:1fr;padding:2.2rem 1rem 1.8rem;gap:2rem}
+  .footer-bar{padding:1rem;flex-direction:column}
+  .footer-form .button-primary{justify-self:stretch;text-align:center}
 }

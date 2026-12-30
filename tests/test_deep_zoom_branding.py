@@ -57,7 +57,7 @@ def test_logo_and_brand_lockup():
     index = (FRONTEND / "index.html").read_text()
     assert 'rel="icon" href="favicon.webp"' in index
     assert 'class="brand-logo" src="logo.webp"' in index
-    assert "The watchdog globe" in index
+    assert "watchdog globe" not in index.lower()
     assert 'property="og:image" content="logo.webp"' in index
     app = (FRONTEND / "app.js").read_text()
     assert "loading-logo" in app and "hero-brand" in app

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib, json, re, sqlite3, time
+import hashlib, json, re, secrets, sqlite3, time
 from datetime import datetime, timezone
 from pathlib import Path
 from .editorial import briefing_order
@@ -32,6 +32,16 @@ CREATE TABLE IF NOT EXISTS ingestion_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
   started_at TEXT NOT NULL, finished_at TEXT, status TEXT NOT NULL,
   fetched INTEGER DEFAULT 0, stored INTEGER DEFAULT 0, error TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE,
+  interests_json TEXT NOT NULL DEFAULT '[]', countries_json TEXT NOT NULL DEFAULT '[]',
+  frequency TEXT NOT NULL DEFAULT 'daily', status TEXT NOT NULL DEFAULT 'active',
+  unsubscribe_token_hash TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL,
+  topic TEXT NOT NULL DEFAULT 'general', message TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS watchlists (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT DEFAULT '',
@@ -502,8 +512,61 @@ class Store:
         for r in self.conn.execute(
                 "SELECT source, MAX(finished_at) t FROM ingestion_runs WHERE status='ok' GROUP BY source"):
             last_ok[r["source"]] = r["t"]
-        return {"events_total": total, "demo_events": demo, "last_success_by_source": last_ok,
+        subs = self.conn.execute(
+            "SELECT COUNT(*) c FROM newsletter_subscribers WHERE status='active'").fetchone()["c"]
+        msgs = self.conn.execute("SELECT COUNT(*) c FROM contact_messages").fetchone()["c"]
+        return {"events_total": total, "demo_events": demo,
+                "newsletter_subscribers": subs, "contact_messages": msgs,
+                "last_success_by_source": last_ok,
                 "recent_runs": runs, "generated_at": now_iso()}
+
+
+    # ---- Newsletter + contact (footer) ----
+    def subscribe_newsletter(self, email, interests, countries, frequency) -> dict:
+        email = email.strip().lower()
+        row = self.conn.execute(
+            "SELECT * FROM newsletter_subscribers WHERE email=?", (email,)).fetchone()
+        ts = now_iso()
+        if row is None:
+            token = secrets.token_urlsafe(32)
+            self.conn.execute(
+                """INSERT INTO newsletter_subscribers
+                   (email,interests_json,countries_json,frequency,status,
+                    unsubscribe_token_hash,created_at,updated_at)
+                   VALUES (?,?,?,?, 'active', ?,?,?)""",
+                (email, json.dumps(interests), json.dumps(countries), frequency,
+                 hashlib.sha256(token.encode()).hexdigest(), ts, ts))
+            self.conn.commit()
+            return {"status": "subscribed", "email": email, "interests": interests,
+                    "countries": countries, "frequency": frequency,
+                    "unsubscribe_token": token}
+        # Duplicate: update tailoring, reactivate if needed. Never hand the
+        # unsubscribe token to whoever re-enters someone else's email.
+        self.conn.execute(
+            """UPDATE newsletter_subscribers SET interests_json=?, countries_json=?,
+               frequency=?, status='active', updated_at=? WHERE email=?""",
+            (json.dumps(interests), json.dumps(countries), frequency, ts, email))
+        self.conn.commit()
+        return {"status": "updated", "email": email, "interests": interests,
+                "countries": countries, "frequency": frequency}
+
+    def unsubscribe_newsletter(self, token: str) -> bool:
+        if not token:
+            return False
+        digest = hashlib.sha256(token.strip().encode()).hexdigest()
+        cur = self.conn.execute(
+            "UPDATE newsletter_subscribers SET status='unsubscribed', updated_at=? "
+            "WHERE unsubscribe_token_hash=? AND status='active'", (now_iso(), digest))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def create_contact_message(self, name, email, topic, message) -> dict:
+        cur = self.conn.execute(
+            "INSERT INTO contact_messages (name,email,topic,message,created_at) "
+            "VALUES (?,?,?,?,?)",
+            (name.strip(), email.strip().lower(), topic, message.strip(), now_iso()))
+        self.conn.commit()
+        return {"status": "received", "id": cur.lastrowid}
 
     def create_watchlist(self, name, email, keywords, categories, countries, min_impact) -> dict:
         cur = self.conn.execute(

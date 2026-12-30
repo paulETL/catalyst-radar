@@ -9,7 +9,7 @@
 <link rel="icon" href="favicon.webp" type="image/webp">
 <link rel="apple-touch-icon" href="logo.webp">
 <meta property="og:title" content="Catalyst Radar">
-<meta property="og:description" content="The watchdog globe: worldwide developments ranked by what they mean for Nigeria.">
+<meta property="og:description" content="Worldwide developments ranked by what they mean for Nigeria.">
 <meta property="og:image" content="logo.webp">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:image" content="logo.webp">
@@ -20,7 +20,7 @@
 <header class="site-header">
   <a class="brand" href="#/" aria-label="Catalyst Radar home">
     <img class="brand-logo" src="logo.webp" alt="" width="44" height="44">
-    <span class="brand-text">CATALYST<em>RADAR</em><small>The watchdog globe</small></span>
+    <span class="brand-text">CATALYST<em>RADAR</em></span>
   </a>
   <div class="menu-wrap">
     <button type="button" class="menu-button" id="menu-button" aria-haspopup="true"
@@ -44,15 +44,84 @@
 </header>
 <main id="app" tabindex="-1"></main>
 <footer class="site-footer">
-  <div>
-    <p class="footer-brand"><img src="logo.webp" alt="" width="54" height="54">
-      <span>CATALYST<em>RADAR</em><small>The watchdog globe</small></span></p>
-    <p>Worldwide reporting and official monitoring feeds, ranked by consequence for Nigeria. Scores help you decide what to read first; they are not predictions.</p>
+  <div class="footer-main">
+    <section class="footer-col footer-about" aria-labelledby="footer-about-title">
+      <p class="footer-brand"><img src="logo.webp" alt="" width="54" height="54">
+        <span>CATALYST<em>RADAR</em></span></p>
+      <h2 id="footer-about-title">About us</h2>
+      <p>Catalyst Radar is Nigeria-impact global event intelligence. We track reporting and official monitoring feeds worldwide, group duplicate reports into one story, and rank each development by what it could mean for Nigeria: fuel, food, the naira, imports, security, weather and policy.</p>
+      <p>Every story shows who is reporting it, how well supported it is, why Nigeria should care, and what to watch next. Scores help you decide what to read first; they are not predictions.</p>
+    </section>
+    <section class="footer-col" aria-labelledby="footer-vision-title">
+      <h2 id="footer-vision-title">Vision</h2>
+      <p>Nigerians should see world events through consequence, not noise. A shipping disruption, an oil shock or a storm on another continent should arrive already translated into the question that matters here: what does this change for prices, safety, business and daily life in Nigeria?</p>
+      <p>We are building the briefing we wish existed: worldwide coverage, honest confidence, and no story inflated beyond its evidence.</p>
+      <nav class="footer-links" aria-label="Explore Catalyst Radar">
+        <a href="#/">Briefing</a>
+        <a href="#/map">World map</a>
+        <a href="#/impact">Nigeria Impact</a>
+        <a href="#/watchlists">Watchlists</a>
+        <a href="#/methodology">Methodology</a>
+        <a href="#/health">Data health</a>
+      </nav>
+    </section>
+    <section class="footer-col" aria-labelledby="footer-contact-title">
+      <h2 id="footer-contact-title">Contact us</h2>
+      <p>Spotted an error, a missing source, or a story we ranked wrongly? Tell us. Corrections with a source link get priority.</p>
+      <p class="footer-mail" id="footer-mail" hidden>Prefer email? <a id="footer-mail-link" href="#">Write to us</a></p>
+      <form id="contact-form" class="footer-form" novalidate>
+        <label>Your name <input name="name" type="text" autocomplete="name" maxlength="80" required></label>
+        <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <label>Topic
+          <select name="topic">
+            <option value="correction">Correction</option>
+            <option value="general">General</option>
+            <option value="partnership">Partnership</option>
+            <option value="press">Press</option>
+            <option value="technical">Technical</option>
+          </select></label>
+        <label>Message <textarea name="message" rows="4" minlength="10" maxlength="3000" required
+          placeholder="What should we fix or look at? Include a source link if you have one."></textarea></label>
+        <button type="submit" class="button-primary">Send message</button>
+        <p class="form-status" id="contact-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section class="footer-col footer-newsletter" aria-labelledby="footer-newsletter-title">
+      <h2 id="footer-newsletter-title">Tailored newsletter</h2>
+      <p>Your briefing, cut to your interests. Choose the Nigeria-impact areas you care about and we will tailor your digest to them, the same way watchlists work. No noise, no selling your email.</p>
+      <form id="newsletter-form" class="footer-form" novalidate>
+        <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required
+          placeholder="you@example.com"></label>
+        <fieldset class="chip-field">
+          <legend>Tailor it to</legend>
+            <label class="chip"><input type="checkbox" name="interest" value="fuel_energy"> Fuel & energy</label>
+            <label class="chip"><input type="checkbox" name="interest" value="food_prices"> Food prices</label>
+            <label class="chip"><input type="checkbox" name="interest" value="fx_currency"> Naira & FX</label>
+            <label class="chip"><input type="checkbox" name="interest" value="imports_shipping"> Imports & shipping</label>
+            <label class="chip"><input type="checkbox" name="interest" value="security"> Security</label>
+            <label class="chip"><input type="checkbox" name="interest" value="weather_flooding"> Weather & flooding</label>
+            <label class="chip"><input type="checkbox" name="interest" value="policy_government"> Policy</label>
+            <label class="chip"><input type="checkbox" name="interest" value="health"> Health</label>
+            <label class="chip"><input type="checkbox" name="interest" value="technology"> Technology</label>
+            <label class="chip"><input type="checkbox" name="interest" value="travel_diaspora"> Diaspora & travel</label>
+        </fieldset>
+        <label>Countries to watch (optional)
+          <input name="countries" type="text" maxlength="200" placeholder="e.g. Ghana, United Kingdom, China"></label>
+        <label>How often
+          <select name="frequency">
+            <option value="daily">Daily briefing</option>
+            <option value="weekly">Weekly roundup</option>
+            <option value="breaking">Breaking only, high impact</option>
+          </select></label>
+        <button type="submit" class="button-primary">Subscribe</button>
+        <p class="form-status" id="newsletter-status" role="status" aria-live="polite"></p>
+        <p class="footer-small">We store your email and preferences only to send your tailored briefing. Unsubscribe anytime with the link in every email. Already subscribed? Submitting again updates your preferences.</p>
+      </form>
+    </section>
   </div>
-  <div>
-    <p><a href="#/methodology">How we judge importance and confidence</a></p>
-    <p><a href="#/health">Check whether the data is fresh</a></p>
-    <p class="footer-small">Globe and state boundaries: Natural Earth. Place labels: Natural Earth populated places. Event heat blends seriousness, Nigeria consequence and corroboration.</p>
+  <div class="footer-bar">
+    <p>© <span id="copyright-year">2026</span> Catalyst Radar. All rights reserved.</p>
+    <p class="footer-small">Globe and state boundaries: Natural Earth. Reporting belongs to its publishers; images are credited to their source.</p>
   </div>
 </footer>
 <script src="config.js"></script>

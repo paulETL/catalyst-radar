@@ -285,7 +285,7 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-overlay globe-copy">
       <p class="kicker hero-brand"><img src="logo.webp" alt="" width="34" height="34">
-        <span>Catalyst Radar · The watchdog globe</span></p>
+        <span>Catalyst Radar</span></p>
       <h1>${esc(heading)}</h1>
       <p class="globe-dek">Every glow is a grouped development. Heat blends how serious it is, how much it could matter to Nigeria, and how strongly it is reported.</p>
       <div class="globe-stats" aria-label="Globe coverage">
@@ -750,6 +750,81 @@ function route() {
   if (page === "health") return viewHealth();
   return viewFeed();
 }
+
+
+/* ---- Footer: copyright year, contact form, tailored newsletter ---- */
+function footerStatus(id, message, ok) {
+  const el = document.getElementById(id);
+  if (el) { el.textContent = message; el.className = "form-status " + (ok ? "ok" : "failed"); }
+}
+async function postJson(path, payload) {
+  const res = await fetch(API + path, {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = Array.isArray(data.detail)
+      ? data.detail.map((d) => d.msg).join(". ") : data.detail;
+    throw new Error(detail || "Something went wrong. Please try again.");
+  }
+  return data;
+}
+function initFooter() {
+  const year = document.getElementById("copyright-year");
+  if (year) year.textContent = new Date().getFullYear();
+  const mail = (window.CATALYST_CONTACT_EMAIL || "").trim();
+  if (mail) {
+    const wrap = document.getElementById("footer-mail");
+    const link = document.getElementById("footer-mail-link");
+    if (wrap && link) { link.href = "mailto:" + mail; link.textContent = mail; wrap.hidden = false; }
+  }
+  const newsletter = document.getElementById("newsletter-form");
+  if (newsletter) newsletter.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(newsletter);
+    const email = String(fd.get("email") || "").trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(email))
+      return footerStatus("newsletter-status", "Enter a valid email address.", false);
+    const interests = fd.getAll("interest").map(String);
+    const countries = String(fd.get("countries") || "").split(",")
+      .map((c) => c.trim()).filter(Boolean).slice(0, 10);
+    const button = newsletter.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const data = await postJson("/api/newsletter",
+        {email, interests, countries, frequency: String(fd.get("frequency") || "daily")});
+      footerStatus("newsletter-status", data.status === "updated"
+        ? "You were already subscribed. Your preferences have been updated."
+        : "You are in. Your tailored briefing preferences are saved.", true);
+      newsletter.reset();
+    } catch (err) {
+      footerStatus("newsletter-status", err.message, false);
+    } finally { button.disabled = false; }
+  });
+  const contact = document.getElementById("contact-form");
+  if (contact) contact.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(contact);
+    const payload = {name: String(fd.get("name") || "").trim(),
+      email: String(fd.get("email") || "").trim(),
+      topic: String(fd.get("topic") || "general"),
+      message: String(fd.get("message") || "").trim()};
+    if (!payload.name) return footerStatus("contact-status", "Tell us your name.", false);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(payload.email))
+      return footerStatus("contact-status", "Enter a valid email address.", false);
+    if (payload.message.length < 10)
+      return footerStatus("contact-status", "Your message needs a little more detail.", false);
+    const button = contact.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      await postJson("/api/contact", payload);
+      footerStatus("contact-status", "Message received. Thank you for helping us get it right.", true);
+      contact.reset();
+    } catch (err) {
+      footerStatus("contact-status", err.message, false);
+    } finally { button.disabled = false; }
+  });
+}
+initFooter();
 
 window.addEventListener("hashchange", route);
 route();

@@ -1,7 +1,8 @@
 from __future__ import annotations
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+import re
 from .config import settings
 from .ingest import run_ingestion
 from .parquet_export import export_parquet
@@ -86,6 +87,81 @@ def methodology():
                 {"name": "NASA EONET", "type": "official natural-event tracking; only hazards with a Nigeria or regional path enter the main briefing", "cost": "free"},
             ],
             "storage": "Stories are stored on the small Catalyst Radar server, with compressed history files prepared for free object storage. No paid database is used."}
+
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+NEWSLETTER_INTERESTS = {"fuel_energy","food_prices","fx_currency","imports_shipping",
+    "security","weather_flooding","policy_government","health","technology",
+    "travel_diaspora","economy","politics","transport","world"}
+
+def _clean_email(v: str) -> str:
+    v = (v or "").strip().lower()
+    if not EMAIL_RE.match(v):
+        raise ValueError("Enter a valid email address")
+    return v
+
+class NewsletterIn(BaseModel):
+    email: str = Field(max_length=254)
+    interests: list[str] = Field(default_factory=list, max_length=20)
+    countries: list[str] = Field(default_factory=list, max_length=20)
+    frequency: str = "daily"
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v): return _clean_email(v)
+    @field_validator("interests")
+    @classmethod
+    def check_interests(cls, v):
+        cleaned = [i.strip().lower() for i in v if i.strip()]
+        bad = [i for i in cleaned if i not in NEWSLETTER_INTERESTS]
+        if bad: raise ValueError(f"Unknown interest: {bad[0]}")
+        return list(dict.fromkeys(cleaned))
+    @field_validator("countries")
+    @classmethod
+    def check_countries(cls, v):
+        return list(dict.fromkeys(c.strip()[:60] for c in v if c.strip()))[:10]
+    @field_validator("frequency")
+    @classmethod
+    def check_frequency(cls, v):
+        if v not in ("daily", "weekly", "breaking"): raise ValueError("Choose daily, weekly or breaking")
+        return v
+
+class UnsubscribeIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+
+class ContactIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    email: str = Field(max_length=254)
+    topic: str = "general"
+    message: str = Field(min_length=10, max_length=3000)
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v): return _clean_email(v)
+    @field_validator("topic")
+    @classmethod
+    def check_topic(cls, v):
+        if v not in ("general","correction","partnership","press","technical"):
+            raise ValueError("Choose a topic")
+        return v
+
+@app.post("/api/newsletter", status_code=201)
+def subscribe_newsletter(body: NewsletterIn):
+    return store.subscribe_newsletter(body.email, body.interests, body.countries, body.frequency)
+
+@app.post("/api/newsletter/unsubscribe")
+def unsubscribe_newsletter(body: UnsubscribeIn):
+    if not store.unsubscribe_newsletter(body.token):
+        raise HTTPException(404, "That unsubscribe link is not active. You may already be unsubscribed.")
+    return {"status": "unsubscribed"}
+
+@app.get("/api/newsletter/unsubscribe")
+def unsubscribe_newsletter_link(token: str = ""):
+    if not store.unsubscribe_newsletter(token):
+        raise HTTPException(404, "That unsubscribe link is not active. You may already be unsubscribed.")
+    return {"status": "unsubscribed", "message": "You have been unsubscribed from Catalyst Radar."}
+
+@app.post("/api/contact", status_code=201)
+def contact(body: ContactIn):
+    return store.create_contact_message(body.name, body.email, body.topic, body.message)
 
 @app.post("/api/watchlists", status_code=201)
 def create_watchlist(body: WatchlistIn):

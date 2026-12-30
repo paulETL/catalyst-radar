@@ -148,3 +148,20 @@ cd backend && ../.venv/bin/python -m app.parquet_export
 - One outlet is labelled as one outlet reporting; multiple independent
   outlets and official records rank higher. Specific unknowns are named per
   story instead of a blanket uncertainty warning.
+
+## Footer, newsletter and contact
+
+The footer carries About us, Vision, Contact us and a tailored newsletter
+signup. Newsletter subscribers choose Nigeria-impact interests, optional
+countries and frequency (daily, weekly or breaking); preferences are stored
+in SQLite (`newsletter_subscribers`) via `POST /api/newsletter`, duplicates
+update preferences instead of creating a second row, and every subscriber
+gets an unsubscribe token (`POST`/`GET /api/newsletter/unsubscribe`). Email
+sending is not wired yet; the stored preferences are the tailoring source
+when it is. Contact-form messages are stored via `POST /api/contact`
+(`contact_messages`). Data health exposes only subscriber/message counts,
+never email addresses.
+
+No public contact email is invented: set `window.CATALYST_CONTACT_EMAIL`
+in `frontend/config.js` once a real Catalyst Radar mailbox exists and the
+footer will show it as a mailto link alongside the form.
