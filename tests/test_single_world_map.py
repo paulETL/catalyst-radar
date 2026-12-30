@@ -5,7 +5,7 @@ FRONTEND = ROOT / "frontend"
 def test_single_world_map_nav_entry():
     index = (FRONTEND / "index.html").read_text()
     menu = index.split('id="main-menu"')[1].split('</nav>')[0]
-    footer_links = index.split('aria-label="Explore Catalyst Radar"')[1].split('</nav>')[0]
+    footer_links = index.split('aria-label="Explore Catalyst Rader"')[1].split('</nav>')[0]
     assert menu.count('href="#/map"') == 1 and ">World map<" in menu
     assert ">Globe<" not in menu and 'data-nav="feed"' not in menu
     assert footer_links.count('href="#/map"') == 1 and ">World map<" in footer_links

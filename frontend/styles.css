@@ -591,3 +591,13 @@ a.signal-open{display:block;text-align:center}
 @media (max-width:1180px){.header-status{display:flex}.header-status #status-line{display:none}}
 
 @media (max-width:620px){.freshness-line{display:none}}
+
+/* RADER product switcher */
+.switcher{position:relative}
+#switcher-button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:.55rem 1rem;cursor:pointer;font-weight:700;white-space:nowrap}
+#switcher-menu{position:absolute;left:0;top:calc(100% + .5rem);width:min(320px,88vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:.5rem;box-shadow:0 24px 60px rgba(0,0,0,.35);z-index:1001}
+#switcher-menu a,#switcher-menu .soon{display:block;padding:.75rem;border-radius:12px;text-decoration:none;color:var(--text)}
+#switcher-menu a:hover{background:rgba(64,196,255,.12)}
+#switcher-menu span{display:block;color:var(--muted);font-size:.88rem}
+#switcher-menu a[aria-current="page"]{outline:1px solid var(--cyan)}
+@media(max-width:640px){#switcher-button{padding:.5rem .7rem;font-size:.85rem}}

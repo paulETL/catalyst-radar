@@ -286,7 +286,7 @@ function errorBox(title, text) {
     <p><a href="#/">Return to the briefing</a> or try again in a few minutes.</p></section>`;
 }
 function assessment(e, compact = false) {
-  return `<dl class="assessment" aria-label="How Catalyst Radar judges this story">
+  return `<dl class="assessment" aria-label="How Catalyst Rader judges this story">
     <div><dt>Importance for Nigeria</dt><dd><span class="score">${Number(e.nigeria_impact).toFixed(1)}/10</span>
       <span class="score-label">${esc(e.impactLabel)}</span>
       ${compact ? "" : `<span class="meaning">How much this could matter for people, prices, safety or services in Nigeria.</span>`}</dd></div>
@@ -337,7 +337,7 @@ function imageFigure(e, variant = "card", eager = false) {
   const label = `${e.categoryLabel} · ${e.location}`;
   const fallback = `<div class="report-image-fallback" aria-hidden="true">
       <img src="logo.webp" alt="" width="54" height="54">
-      <span class="fallback-kicker">Catalyst Radar signal</span>
+      <span class="fallback-kicker">Catalyst Rader signal</span>
       <strong>${esc(label)}</strong>
       <span class="fallback-rings"></span>
     </div>`;
@@ -456,7 +456,7 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-overlay globe-copy">
       <p class="kicker hero-brand"><img src="logo.webp" alt="" width="34" height="34">
-        <span>Catalyst Radar</span></p>
+        <span>Catalyst Rader</span></p>
       <h1>${esc(heading)}</h1>
       <p class="globe-dek">Every glow is a grouped development. Heat blends how serious it is, how much it could matter to Nigeria, and how strongly it is reported.</p>
       <div class="globe-stats" aria-label="Globe coverage">
@@ -678,7 +678,7 @@ async function viewFeed({focusMap = false} = {}) {
   } catch {
     statusLine.textContent = "Live reporting could not be loaded. Showing clearly labelled examples only.";
     app.innerHTML = `<section class="error-box"><h2>Live briefing unavailable</h2>
-      <p>We could not reach the Catalyst Radar data service. The examples below show the layout only; they are not live news.</p></section>
+      <p>We could not reach the Catalyst Rader data service. The examples below show the layout only; they are not live news.</p></section>
       <div class="more-grid">${DEMO.map((e) => storyBlock(e)).join("")}</div>`;
   }
 }
@@ -807,7 +807,7 @@ async function viewWatchlists() {
     <section class="briefing-head">
       <p class="kicker">Watchlists</p>
       <h1 class="page-title">Follow what matters to you</h1>
-      <p class="dek">Create a watch for subjects such as fuel, flooding, the naira or a place. Catalyst Radar will show matching stories from the current briefing.</p>
+      <p class="dek">Create a watch for subjects such as fuel, flooding, the naira or a place. Catalyst Rader will show matching stories from the current briefing.</p>
     </section>
     <form id="wl-form" class="form-panel">
       <h2>Create a watchlist</h2>
@@ -861,7 +861,7 @@ async function viewWatchlists() {
         await api(`/api/watchlists/${b.dataset.del}`, {method:"DELETE"}); render();
       });
     } catch {
-      list.innerHTML = errorBox("Watchlists unavailable", "Watchlists need the Catalyst Radar data service, which could not be reached.");
+      list.innerHTML = errorBox("Watchlists unavailable", "Watchlists need the Catalyst Rader data service, which could not be reached.");
     }
   };
   document.getElementById("wl-form").onsubmit = async (ev) => {
@@ -884,7 +884,7 @@ async function viewWatchlists() {
 
 async function viewMethodology() {
   setNav("methodology");
-  statusLine.textContent = "How Catalyst Radar decides what earns a place in the Nigeria briefing.";
+  statusLine.textContent = "How Catalyst Rader decides what earns a place in the Nigeria briefing.";
   loading("How we judge", "Loading the plain-English explanation.");
   try {
     const d = await api("/api/methodology");
@@ -895,7 +895,7 @@ async function viewMethodology() {
       <section class="briefing-head">
         <p class="kicker">How we judge</p>
         <h1 class="page-title">No black box. No pretending.</h1>
-        <p class="dek">Catalyst Radar admits only stories with a concrete Nigeria consequence to the main briefing, groups corroborating publishers, and names the specific details still to check.</p>
+        <p class="dek">Catalyst Rader admits only stories with a concrete Nigeria consequence to the main briefing, groups corroborating publishers, and names the specific details still to check.</p>
       </section>
       <div class="method-grid">
         ${Object.entries(d.scores).filter(([k]) => k !== "limits").map(([k, v]) => `
@@ -1008,3 +1008,12 @@ window.addEventListener("hashchange", route);
 route();
 refreshFreshness();
 setInterval(refreshFreshness, 60000);
+
+/* RADER product switcher */
+(function(){
+  const btn=document.querySelector("#switcher-button"), menu=document.querySelector("#switcher-menu");
+  if(!btn||!menu) return;
+  btn.addEventListener("click",()=>{const open=menu.hidden;menu.hidden=!open;btn.setAttribute("aria-expanded",String(open));});
+  document.addEventListener("click",e=>{if(!e.target.closest(".switcher")){menu.hidden=true;btn.setAttribute("aria-expanded","false");}});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){menu.hidden=true;btn.setAttribute("aria-expanded","false");btn.focus();}});
+})();
