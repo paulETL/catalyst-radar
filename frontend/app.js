@@ -1013,7 +1013,9 @@ setInterval(refreshFreshness, 60000);
 (function(){
   const btn=document.querySelector("#switcher-button"), menu=document.querySelector("#switcher-menu");
   if(!btn||!menu) return;
+  const close=()=>{menu.hidden=true;btn.setAttribute("aria-expanded","false");};
   btn.addEventListener("click",()=>{const open=menu.hidden;menu.hidden=!open;btn.setAttribute("aria-expanded",String(open));});
-  document.addEventListener("click",e=>{if(!e.target.closest(".switcher")){menu.hidden=true;btn.setAttribute("aria-expanded","false");}});
-  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){menu.hidden=true;btn.setAttribute("aria-expanded","false");btn.focus();}});
+  menu.addEventListener("click",e=>{if(e.target.closest("a")) close();});
+  document.addEventListener("click",e=>{if(!e.target.closest(".switcher")) close();});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){close();btn.focus();}});
 })();

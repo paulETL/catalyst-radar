@@ -20,7 +20,7 @@ document.documentElement.dataset.theme=(s==="light"||s==="dark")?s:
 (window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");}
 catch(e){document.documentElement.dataset.theme="dark";}})();
 </script>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=switcher-20261230-2">
 </head>
 <body>
 <a class="skip-link" href="#app">Skip to briefing</a>
@@ -30,12 +30,12 @@ catch(e){document.documentElement.dataset.theme="dark";}})();
     <span class="brand-text">CATALYST<em>RADER</em></span>
   </a>
   <div class="switcher">
-    <button type="button" id="switcher-button" aria-haspopup="true" aria-expanded="false" aria-controls="switcher-menu">Catalyst Rader ▾</button>
+    <button type="button" id="switcher-button" aria-haspopup="true" aria-expanded="false" aria-controls="switcher-menu"><span class="switcher-label-full">Catalyst Rader</span><span class="switcher-label-short">Products</span><span class="switcher-caret" aria-hidden="true">▾</span></button>
     <nav id="switcher-menu" aria-label="RADER products" hidden>
-      <a href="/rader/"><strong>RADER home</strong><span>All products</span></a>
-      <a href="/" aria-current="page"><strong>Catalyst Rader</strong><span>World news, Nigeria impact</span></a>
-      <a href="/verify/"><strong>RADER Verify</strong><span>Check original products</span></a>
-      <span class="soon"><strong>RADER Traffic</strong><span>Coming soon</span></span>
+      <a class="switcher-row" href="/rader/"><span class="switcher-name">RADER home</span><span class="switcher-desc">All products</span></a>
+      <a class="switcher-row" href="/" aria-current="page"><span class="switcher-name">Catalyst Rader<span class="switcher-badge">Current</span></span><span class="switcher-desc">World news, Nigeria impact</span></a>
+      <a class="switcher-row" href="/verify/"><span class="switcher-name">RADER Verify</span><span class="switcher-desc">Check original products</span></a>
+      <span class="switcher-row soon" aria-disabled="true"><span class="switcher-name">RADER Traffic<span class="switcher-badge">Soon</span></span><span class="switcher-desc">Coming soon</span></span>
     </nav>
   </div>
   <div class="menu-wrap">
@@ -148,6 +148,6 @@ catch(e){document.documentElement.dataset.theme="dark";}})();
 <script src="config.js"></script>
 <script src="world-data.js"></script>
 <script src="globe.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=switcher-20261230-2"></script>
 </body>
 </html>

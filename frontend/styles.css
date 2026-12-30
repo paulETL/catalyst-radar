@@ -592,12 +592,33 @@ a.signal-open{display:block;text-align:center}
 
 @media (max-width:620px){.freshness-line{display:none}}
 
-/* RADER product switcher */
-.switcher{position:relative}
-#switcher-button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:.55rem 1rem;cursor:pointer;font-weight:700;white-space:nowrap}
-#switcher-menu{position:absolute;left:0;top:calc(100% + .5rem);width:min(320px,88vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:.5rem;box-shadow:0 24px 60px rgba(0,0,0,.35);z-index:1001}
-#switcher-menu a,#switcher-menu .soon{display:block;padding:.75rem;border-radius:12px;text-decoration:none;color:var(--text)}
-#switcher-menu a:hover{background:rgba(64,196,255,.12)}
-#switcher-menu span{display:block;color:var(--muted);font-size:.88rem}
-#switcher-menu a[aria-current="page"]{outline:1px solid var(--cyan)}
-@media(max-width:640px){#switcher-button{padding:.5rem .7rem;font-size:.85rem}}
+
+/* RADER product switcher: compact overlay, never expands the fixed header. */
+.site-header{height:68px;max-height:68px;overflow:visible}
+.switcher{position:relative;flex:0 0 auto;margin-left:auto}
+#switcher-button{display:inline-flex;align-items:center;gap:.45rem;min-height:44px;max-width:100%;padding:.55rem .95rem;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font:inherit;font-weight:750;line-height:1;white-space:nowrap;cursor:pointer}
+#switcher-button:hover,#switcher-button[aria-expanded="true"]{border-color:var(--cyan)}
+.switcher-label-short{display:none}
+.switcher-caret{font-size:.8em;line-height:1;transition:transform .15s ease}
+#switcher-button[aria-expanded="true"] .switcher-caret{transform:rotate(180deg)}
+#switcher-menu{position:absolute;left:0;top:calc(100% + .6rem);z-index:1100;width:min(340px,calc(100vw - 2rem));max-height:calc(100dvh - 88px);overflow-y:auto;padding:.5rem;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,.38)}
+#switcher-menu[hidden]{display:none!important}
+#switcher-menu .switcher-row{display:grid;gap:.15rem;padding:.8rem .85rem;border:1px solid transparent;border-radius:13px;color:var(--text);text-decoration:none;line-height:1.3}
+#switcher-menu a.switcher-row:hover,#switcher-menu a.switcher-row:focus-visible{background:rgba(64,196,255,.13);border-color:var(--line)}
+#switcher-menu .switcher-name{display:flex;align-items:center;gap:.5rem;font-weight:800;font-size:1rem}
+#switcher-menu .switcher-desc{display:block;color:var(--muted);font-size:.88rem;font-weight:500}
+#switcher-menu .switcher-badge{display:inline-flex;padding:.12rem .45rem;border:1px solid var(--cyan);border-radius:999px;color:var(--cyan);font-size:.66rem;font-weight:850;letter-spacing:.06em;text-transform:uppercase}
+#switcher-menu a[aria-current="page"]{border-color:var(--cyan);background:rgba(64,196,255,.1)}
+#switcher-menu .soon{opacity:.62;cursor:not-allowed}
+@media(max-width:640px){
+  .site-header{gap:.45rem;padding:.6rem .75rem}
+  .brand{flex:0 1 auto;min-width:0;gap:.45rem}
+  .brand-logo{width:36px;height:36px;flex:0 0 auto}
+  .brand-text{font-size:.76rem;letter-spacing:.1em}
+  .switcher{margin-left:auto}
+  #switcher-button{padding:.55rem .7rem;font-size:.88rem}
+  .switcher-label-full{display:none}
+  .switcher-label-short{display:inline}
+  #switcher-menu{position:fixed;top:76px;left:1rem;right:1rem;width:auto;max-width:none}
+}
+@media(max-width:640px){.menu-button{padding:.5rem .65rem}.theme-toggle{padding:.5rem .6rem}}
