@@ -37,7 +37,7 @@ function showFreshness(f) {
   if (el && f) { el.textContent = freshnessText(f); el.classList.toggle("delayed", f.status === "delayed"); }
 }
 async function refreshFreshness() {
-  try { const d = await api("/api/data-health"); showFreshness(d.freshness); } catch (e) {}
+  try { const d = await api("/health"); showFreshness(d.freshness); } catch (e) {}
 }
 function scoreLabel(v) {
   if (v >= 8.5) return "very high"; if (v >= 7) return "high";
@@ -923,49 +923,6 @@ async function viewMethodology() {
   }
 }
 
-async function viewHealth() {
-  setNav("health");
-  statusLine.textContent = "Checking whether the briefing data is fresh.";
-  loading("Data health", "Checking the latest successful update from each source.");
-  try {
-    const d = await api("/api/data-health");
-    const sourceNames = {"GDELT":"Global news signals","USGS":"USGS earthquake feed","NASA EONET":"NASA natural-events feed"};
-    const sourceLabel = (name) => sourceNames[name] || String(name).replace(/^RSS:\s*/, "") + " RSS";
-    app.innerHTML = `
-      <section class="briefing-head">
-        <p class="kicker">Data health</p>
-        <h1 class="page-title">Is the briefing fresh?</h1>
-        <p class="dek">${d.events_total} grouped stories are stored. ${d.demo_events ? `${d.demo_events} are demo examples.` : "No demo stories are in the live briefing."}</p>
-      </section>
-      <h2>Latest successful update</h2>
-      ${Object.keys(d.last_success_by_source || {}).length ? `<table class="health-table">
-        <thead><tr><th>Source</th><th>Last successful check</th><th>Freshness</th><th>Newest story</th><th>Source lag</th></tr></thead>
-        <tbody>${Object.entries(d.last_success_by_source).map(([k, v]) => `<tr>
-          <td>${esc(sourceLabel(k))}</td><td>${fullDate(v)}</td><td>${ago(v)}${(d.source_freshness?.[k]?.stale) ? " · stale" : ""}</td><td>${d.source_freshness?.[k]?.newest_source_at ? ago(d.source_freshness[k].newest_source_at) : "—"}</td><td>${d.source_freshness?.[k]?.source_lag_minutes != null ? d.source_freshness[k].source_lag_minutes + " min" + (d.source_freshness[k].lag_warning ? " · lagging" : "") : "—"}</td></tr>`).join("")}</tbody></table>`
-        : `<section class="empty"><h2>No successful update yet</h2><p>The first ingestion has not completed.</p></section>`}
-      <h2>Recent checks</h2>
-      <table class="health-table">
-        <thead><tr><th>Source</th><th>Result</th><th>Stories found</th><th>New stories</th><th>Finished</th></tr></thead>
-        <tbody>${(d.recent_runs || []).map((r) => `<tr>
-          <td>${esc(sourceLabel(r.source))}</td>
-          <td class="${r.status === "ok" ? "ok" : "failed"}">${r.status === "ok" ? "Worked" : "Failed"}</td>
-          <td>${r.fetched}</td><td>${r.stored}</td><td>${r.finished_at ? fullDate(r.finished_at) : "Still running"}</td>
-        </tr>`).join("")}</tbody></table>
-      <p class="byline">One source failing does not stop the others. Duplicate reports from the same article are grouped before they reach the briefing.</p>
-      ${d.intent && d.intent.total ? `<h2>What readers ask to see</h2>
-      <p class="byline">Aggregate See more and signal-open counts only. No reader is identified.</p>
-      <table class="health-table"><thead><tr><th>Section</th><th>Requests</th></tr></thead>
-      <tbody>${Object.entries(d.intent.by_section || {}).map(([k, v]) =>
-        `<tr><td>${esc(k.replaceAll("_", " "))}</td><td>${v}</td></tr>`).join("")}</tbody></table>
-      ${Object.keys(d.intent.by_continent || {}).length ? `<table class="health-table">
-      <thead><tr><th>Continent</th><th>Requests</th></tr></thead>
-      <tbody>${Object.entries(d.intent.by_continent).map(([k, v]) =>
-        `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")}</tbody></table>` : ""}` : ""}`;
-  } catch {
-    app.innerHTML = errorBox("Data health unavailable", "We could not reach the data service to check freshness.");
-  }
-}
-
 function clearSearch() {
   searchState.q = ""; searchState.category = ""; searchState.hours = "168";
   if ((location.hash || "#/") !== "#/") location.hash = "#/"; else viewFeed();
@@ -980,7 +937,6 @@ function route() {
   if (page === "map") return viewMap();
   if (page === "watchlists") return viewWatchlists();
   if (page === "methodology") return viewMethodology();
-  if (page === "health") return viewHealth();
   return viewFeed();
 }
 

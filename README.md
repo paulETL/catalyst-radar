@@ -34,8 +34,10 @@ no manual posting.
 - **Search & filters** — keyword, category, time window.
 - **Watchlists** — keywords/categories/countries + minimum Nigeria impact,
   with live matching-event preview (email digest is the next step).
-- **Data health & methodology** — ingestion runs per source, last success,
-  and the exact scoring rules. Scores are transparent, not predictions.
+- **Methodology** — the exact scoring rules, public for readers. Scores
+  are transparent, not predictions. Operational data health (ingestion
+  runs, source lag, intent/newsletter/contact counts) is admin-only and
+  not shown to readers.
 
 ## Data sources (all free, automated)
 
@@ -106,7 +108,7 @@ cd backend && ../.venv/bin/python -m app.parquet_export
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /health` | Liveness + event count |
+| `GET /health` | Public liveness: status, event count, freshness only |
 | `GET /api/feed?q=&category=&country=&min_impact=&hours=&sort=` | Ranked feed / filters, with freshness |
 | `GET /api/recent?hours=6&limit=` | Latest worldwide (main + World Watch), newest published/updated first, with freshness |
 | `GET /api/search?q=` | Keyword search |
@@ -114,7 +116,7 @@ cd backend && ../.venv/bin/python -m app.parquet_export
 | `GET /api/nigeria-impact` | Sector status + top impact events |
 | `GET /api/map` | Worldwide globe points with heat, continent, status and Nigeria impact |
 | `GET/POST/DELETE /api/watchlists` | Watchlists with matching preview |
-| `GET /api/data-health` | Ingestion runs, last success per source |
+| `GET /api/admin/data-health` | Admin only (`X-Admin-Token` header): ingestion runs, source lag, intent/newsletter/contact counts. `/api/data-health` is the same protected endpoint |
 | `GET /api/methodology` | Scoring rules, sources, limits |
 | `POST /api/ingest` | Manual ingestion (token header if configured) |
 | `POST /api/export-parquet` | Manual Parquet export (token header if configured) |
@@ -161,8 +163,9 @@ update preferences instead of creating a second row, and every subscriber
 gets an unsubscribe token (`POST`/`GET /api/newsletter/unsubscribe`). Email
 sending is not wired yet; the stored preferences are the tailoring source
 when it is. Contact-form messages are stored via `POST /api/contact`
-(`contact_messages`). Data health exposes only subscriber/message counts,
-never email addresses.
+(`contact_messages`). Subscriber/message counts are visible only in the
+admin-only data-health endpoint, never to readers and never with email
+addresses.
 
 No public contact email is invented: set `window.CATALYST_CONTACT_EMAIL`
 in `frontend/config.js` once a real Catalyst Radar mailbox exists and the
@@ -176,5 +179,5 @@ section on the world map shows 4, and More developments / World Watch show
 Expansions and signal opens post allowlisted labels only
 (event type, section, continent, category) to `POST /api/intent`, stored as
 daily aggregate counters in `intent_counts` — no IP, email, cookie or
-reader id. Aggregates appear in `/api/data-health` (`intent`) and on the
-data-health page, showing what readers actually ask to see.
+reader id. Aggregates appear only in the admin-only data-health endpoint
+(`intent`), showing what readers actually ask to see.

@@ -82,12 +82,13 @@ def test_compact_card_css():
 
 def test_intent_endpoint_accepts_card_sections(tmp_path, monkeypatch):
     monkeypatch.setenv("CATALYST_DB", str(tmp_path / "cards.db"))
+    monkeypatch.setenv("CATALYST_INGEST_TOKEN", "test-admin-token")
     for mod in list(sys.modules):
         if mod.startswith("app"):
             del sys.modules[mod]
     from fastapi.testclient import TestClient
     from app.main import app
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Admin-Token": "test-admin-token"})
     for section in ("briefing", "related", "watchlist", "selected_signal"):
         r = client.post("/api/intent", json={
             "event_type": "see_more", "section": section,

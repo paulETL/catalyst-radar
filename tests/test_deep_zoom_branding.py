@@ -70,11 +70,12 @@ def test_header_menu_is_accessible_dropdown():
     assert 'aria-controls="main-menu"' in index
     assert 'id="main-menu"' in index and "hidden" in index
     for label in ("Globe", "Nigeria exposure", "World map", "Watchlists",
-                  "How we judge", "Data health"):
+                  "How we judge"):
         assert label in index
     app = (FRONTEND / "app.js").read_text()
     for token in ("aria-expanded", "Escape", "ArrowDown", "closest(\".menu-wrap\")"):
         assert token in app
     styles = (FRONTEND / "styles.css").read_text()
     assert ".main-nav{position:absolute" in styles
+    assert "Data health" not in index and "#/health" not in index
     assert "overflow-x:hidden" in styles

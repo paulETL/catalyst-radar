@@ -25,7 +25,7 @@
      and lazy-loaded, with a branded signal fallback in the frontend.
    - Parsers are pure functions (unit-tested without network); fetchers are
      thin. Per-source failure isolation: one source down never blocks others,
-     and every run is recorded in `ingestion_runs` for the data-health page.
+     and every run is recorded in `ingestion_runs` for the admin-only data-health endpoint (not reader-facing).
    - Editorial gate (`backend/app/editorial.py`): main briefing only for
      direct Nigeria consequence or high-transmission global stories (oil,
      food, shipping, money, regional security/disease). Opinion, lifestyle,
@@ -63,7 +63,7 @@
    - Dependency-free editorial briefing (newsroom masthead, lead signal,
      ranked briefing list, Nigeria exposure rail) for the server or
      Static frontend: globe-first homepage, briefing, story detail, Nigeria exposure, worldwide heat globe (vendored Natural Earth boundaries, canvas orthographic projection)
-     (no tiles/key), search/filters, watchlists, methodology, data health.
+     (no tiles/key), search/filters, watchlists, methodology. Data health is admin-only and has no reader page or link.
      Labelled demo fallback if the API is down.
 
 7. **Scheduling** (`deploy/`)

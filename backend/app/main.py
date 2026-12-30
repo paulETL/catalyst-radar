@@ -3,6 +3,7 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 import re
+import secrets
 from .config import settings
 from .ingest import run_ingestion
 from .parquet_export import export_parquet
@@ -25,8 +26,11 @@ class WatchlistIn(BaseModel):
 
 @app.get("/health")
 def health():
+    """Public liveness only: status, story count and freshness for the
+    header. Operational detail lives behind the admin token below."""
     h = store.data_health()
-    return {"status": "ok", "events_total": h["events_total"], "generated_at": h["generated_at"]}
+    return {"status": "ok", "events_total": h["events_total"],
+            "generated_at": h["generated_at"], "freshness": h["freshness"]}
 
 @app.get("/api/feed")
 def feed(q: str = "", category: str = "", country: str = "",
@@ -77,8 +81,21 @@ def map_data(hours: int = Query(168, ge=1, le=24 * 30), min_impact: float = 0):
     return {"count": len(points), "points": points, "continents": continents, "freshness": store.freshness(),
             "coverage": "worldwide: Nigeria briefing, World Watch and major global developments"}
 
+def _check_admin_token(x_admin_token: str | None, x_ingest_token: str | None):
+    """Operational data is admin-only. Fails closed: with no token
+    configured the endpoint is unavailable rather than public."""
+    expected = settings.ingest_token
+    if not expected:
+        raise HTTPException(503, "Admin access is not configured")
+    supplied = x_admin_token or x_ingest_token or ""
+    if not secrets.compare_digest(supplied, expected):
+        raise HTTPException(401, "Invalid or missing admin token")
+
+@app.get("/api/admin/data-health")
 @app.get("/api/data-health")
-def data_health():
+def data_health(x_admin_token: str | None = Header(default=None),
+                x_ingest_token: str | None = Header(default=None)):
+    _check_admin_token(x_admin_token, x_ingest_token)
     return store.data_health()
 
 @app.get("/api/methodology")

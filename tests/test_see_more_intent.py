@@ -38,12 +38,13 @@ def test_intent_tracking_is_privacy_light_frontend():
 
 def _client(tmp_path, monkeypatch):
     monkeypatch.setenv("CATALYST_DB", str(tmp_path / "intent.db"))
+    monkeypatch.setenv("CATALYST_INGEST_TOKEN", "test-admin-token")
     for mod in list(sys.modules):
         if mod.startswith("app"):
             del sys.modules[mod]
     from fastapi.testclient import TestClient
     from app.main import app
-    return TestClient(app)
+    return TestClient(app, headers={"X-Admin-Token": "test-admin-token"})
 
 def test_intent_endpoint_validation_and_aggregation(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)

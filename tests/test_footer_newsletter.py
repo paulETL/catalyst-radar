@@ -19,8 +19,9 @@ def test_footer_sections_and_copyright():
                  'id="newsletter-form"', 'id="contact-form"',
                  "consequence, not noise", "Nigeria-impact global event intelligence"):
         assert text in index, text
-    for href in ("#/", "#/map", "#/impact", "#/watchlists", "#/methodology", "#/health"):
+    for href in ("#/", "#/map", "#/impact", "#/watchlists", "#/methodology"):
         assert f'href="{href}"' in index
+    assert "#/health" not in index and "Data health" not in index
     assert 'src="logo.webp"' in index.split("site-footer")[1]
     app = (FRONTEND / "app.js").read_text()
     assert "initFooter" in app and "/api/newsletter" in app and "/api/contact" in app
@@ -31,12 +32,13 @@ def test_footer_sections_and_copyright():
 
 def _client(tmp_path, monkeypatch):
     monkeypatch.setenv("CATALYST_DB", str(tmp_path / "footer.db"))
+    monkeypatch.setenv("CATALYST_INGEST_TOKEN", "test-admin-token")
     for mod in list(sys.modules):
         if mod.startswith("app"):
             del sys.modules[mod]
     from fastapi.testclient import TestClient
     from app.main import app
-    return TestClient(app)
+    return TestClient(app, headers={"X-Admin-Token": "test-admin-token"})
 
 def test_newsletter_signup_duplicate_unsubscribe(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
