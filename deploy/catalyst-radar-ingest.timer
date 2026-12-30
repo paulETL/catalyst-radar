@@ -1,9 +1,9 @@
 [Unit]
-Description=Run Catalyst Radar ingestion every 15 minutes
+Description=Run Catalyst Radar ingestion every 5 minutes
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=15min
+OnUnitActiveSec=5min
 Persistent=true
 
 [Install]

@@ -534,7 +534,7 @@ def editorial_scope(*, headline: str, summary: str = "", category: str = "world"
     # They do not enter the Nigeria briefing, but the globe is not blind
     # outside Nigeria/Africa.
     major_global = _has(text, [
-        r"\b(killed|dead|deaths|attack|airstrike|missile|explosion|earthquake|"
+        r"\b(killed|dead|deaths|attack|airstrike|strikes?|bombing|shelling|invasion|missile|explosion|earthquake|"
         r"flood|wildfire|hurricane|cyclone|volcano|tsunami|outbreak|epidemic|"
         r"election|coup|summit|sanctions?|tariffs?|oil|shipping|market crash|"
         r"interest rates?|inflation|war|ceasefire|hostages?)\b"])
@@ -544,6 +544,11 @@ def editorial_scope(*, headline: str, summary: str = "", category: str = "world"
     if country and country != "Nigeria" and major_global and (
             severity >= 6.5 or mentions >= 25 or global_publisher):
         return "world", "major world development", why
+    if publisher == "Reuters" and country and country != "Nigeria" and \
+            category in CONSEQUENCE_CATEGORIES | {"politics"}:
+        # Wire-service world headlines belong in World Watch even when the
+        # Nigeria transmission path is not yet established.
+        return "world", "Reuters world development", why
     if mentions >= 50 and category in CONSEQUENCE_CATEGORIES | {"politics"}:
         return "world", "widely reported world development", why
     if severity >= 8 and category in {"conflict", "disaster", "economy", "energy"}:

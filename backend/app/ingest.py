@@ -16,7 +16,7 @@ async def run_ingestion(store: Store, sources: list[str] | None = None) -> dict:
                 continue
             started = now_iso()
             try:
-                events = await fetch(client)
+                events = await asyncio.wait_for(fetch(client), timeout=60)
                 stored = sum(1 for e in events if store.upsert_event(e))
                 store.record_run(name, "ok", fetched=len(events), stored=stored, started=started)
                 results[name] = {"status": "ok", "fetched": len(events), "new": stored}

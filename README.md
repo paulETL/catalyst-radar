@@ -41,8 +41,9 @@ no manual posting.
 
 | Source | Type | Cadence |
 |---|---|---|
-| Nigerian publisher RSS | Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay, Nairametrics | Every 15 minutes |
-| Al Jazeera / BBC / Guardian RSS | Worldwide reporting for the globe and World Watch; Nigeria briefing remains consequence-gated | Every 15 minutes |
+| Nigerian publisher RSS | Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay, Nairametrics | Every 5 minutes |
+| Al Jazeera / BBC / Guardian RSS | Worldwide reporting for the globe and World Watch; Nigeria briefing remains consequence-gated | Every 5 minutes |
+| Reuters via Google News | World, Business/Energy and Africa headline/link section feeds; no article scraping | Every 5 minutes |
 | GDELT 2.0 | Media-derived global event signals | 15-minute files |
 | USGS | Official earthquake feed | Polled each round |
 | NASA EONET | Official natural events | Polled each round |
@@ -66,7 +67,7 @@ labelled demo seed events load so the product is never a blank page.
 
 ```
 Nigerian RSS / Al Jazeera / BBC / Guardian / GDELT / USGS / NASA EONET
-        │  (systemd timer, every 15 min; one source failing never blocks others)
+        │  (systemd timer, every 5 min; one source failing never blocks others)
         ▼
 Ingestion ──► editorial gate ──► corroboration merge ──► impact engine
         │                                      severity · confidence · Nigeria impact

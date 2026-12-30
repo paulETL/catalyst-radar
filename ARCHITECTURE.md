@@ -67,7 +67,7 @@
      Labelled demo fallback if the API is down.
 
 7. **Scheduling** (`deploy/`)
-   - systemd timer every 15 minutes for ingestion, daily Parquet timer.
+   - systemd timer every 5 minutes for ingestion, daily Parquet timer.
    - No Airflow/Dagster resident; orchestration is deliberately boring
      until volume justifies more. Memory caps per unit protect the 1GB box.
 

@@ -726,11 +726,11 @@ async function viewRecent() {
       <section class="briefing-head" id="recent">
         <p class="kicker">Recent · Current</p>
         <h1 class="page-title">Latest worldwide</h1>
-        <p class="dek">${d.count} ${d.count === 1 ? "story" : "stories"} published or updated in the last ${d.window_hours} hours, newest first across the Nigeria briefing and World Watch. ${esc(freshnessText(d.freshness))}. Sources are checked every 15 minutes.</p>
+        <p class="dek">${d.count} ${d.count === 1 ? "story" : "stories"} published or updated in the last ${d.window_hours} hours, newest first across the Nigeria briefing and World Watch. ${esc(freshnessText(d.freshness))}. Sources are checked every 5 minutes.</p>
       </section>
       ${events.length ? seeMoreList({items: events, renderItem: (e, i) => rankedStory(e, i + 1, "recent"),
           initial: 8, label: "recent stories", section: "recent"})
-        : `<section class="empty"><h2>Nothing new in the last ${d.window_hours} hours</h2><p>Fresh reporting is checked every 15 minutes. The main briefing still holds the most important current stories.</p><p><a href="#/">Open the briefing</a></p></section>`}`;
+        : `<section class="empty"><h2>Nothing new in the last ${d.window_hours} hours</h2><p>Fresh reporting is checked every 5 minutes. The main briefing still holds the most important current stories.</p><p><a href="#/">Open the briefing</a></p></section>`}`;
     bindSeeMore();
   } catch {
     statusLine.textContent = "Recent stories could not be loaded.";
@@ -939,9 +939,9 @@ async function viewHealth() {
       </section>
       <h2>Latest successful update</h2>
       ${Object.keys(d.last_success_by_source || {}).length ? `<table class="health-table">
-        <thead><tr><th>Source</th><th>Last successful check</th><th>Freshness</th></tr></thead>
+        <thead><tr><th>Source</th><th>Last successful check</th><th>Freshness</th><th>Newest story</th><th>Source lag</th></tr></thead>
         <tbody>${Object.entries(d.last_success_by_source).map(([k, v]) => `<tr>
-          <td>${esc(sourceLabel(k))}</td><td>${fullDate(v)}</td><td>${ago(v)}</td></tr>`).join("")}</tbody></table>`
+          <td>${esc(sourceLabel(k))}</td><td>${fullDate(v)}</td><td>${ago(v)}${(d.source_freshness?.[k]?.stale) ? " · stale" : ""}</td><td>${d.source_freshness?.[k]?.newest_source_at ? ago(d.source_freshness[k].newest_source_at) : "—"}</td><td>${d.source_freshness?.[k]?.source_lag_minutes != null ? d.source_freshness[k].source_lag_minutes + " min" + (d.source_freshness[k].lag_warning ? " · lagging" : "") : "—"}</td></tr>`).join("")}</tbody></table>`
         : `<section class="empty"><h2>No successful update yet</h2><p>The first ingestion has not completed.</p></section>`}
       <h2>Recent checks</h2>
       <table class="health-table">

@@ -58,7 +58,7 @@ def test_freshness_live_and_delayed(tmp_path):
     store.record_run("RSS: Premium Times", "ok", fetched=1, stored=1)
     fresh = store.freshness(recent_count=0)
     assert fresh["status"] == "live" and fresh["is_live"]
-    assert fresh["next_expected_at"] and fresh["check_interval_minutes"] == 15
+    assert fresh["next_expected_at"] and fresh["check_interval_minutes"] == 5
     old = _iso(datetime.now(timezone.utc) - timedelta(minutes=45))
     store.conn.execute("UPDATE ingestion_runs SET finished_at=?", (old,))
     store.conn.commit()

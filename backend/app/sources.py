@@ -2,12 +2,12 @@
 without network. Fetchers raise on failure; ingestion isolates per-source errors.
 """
 from __future__ import annotations
-import asyncio, csv, html as html_lib, io, json, os, re, time, zipfile
+import asyncio, base64, csv, html as html_lib, io, json, os, re, time, zipfile
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import httpx
 from .presentation import clean_location, country_name, headline_from_url, publisher_name
 from .editorial import (NIGERIA_PLACES, WEST_AFRICA, editorial_scope,
@@ -25,6 +25,24 @@ def _age_hours(iso: str) -> float:
         return max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 3600)
     except Exception:
         return 0.0
+
+def clamp_future_iso(iso: str, *, now: datetime | None = None) -> tuple[str, bool]:
+    """Clamp source timestamps more than 5 minutes in the future.
+
+    Scheduled posts and timezone errors must not jump the Recent queue.
+    Returns (iso, was_clamped)."""
+    if not iso:
+        return "", False
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return iso, False
+    now = now or datetime.now(timezone.utc)
+    if dt > now + timedelta(minutes=5):
+        return now.astimezone(timezone.utc).isoformat(timespec="seconds"), True
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds"), False
 
 def _finalise(ev: dict, **score_kw) -> dict:
     for field in ("image_url", "image_source", "image_alt", "image_caption"):
@@ -182,10 +200,12 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
         summary = f"{publisher} reports: {title[0].lower() + title[1:]}."
         if place and place.lower() not in title.lower():
             summary += f" The reported location is {place}."
+        when, future_clamped = clamp_future_iso(when)
         ev = {"title": title, "summary": summary,
               "category": categorize(f"{title} {verb}"), "country": country_label or country, "region": place,
               "latitude": _f(row[G["lat"]]), "longitude": _f(row[G["lon"]]),
-              "occurred_at": when, "published_at": when, "source": "GDELT", "url": row[G["url"]], "mentions": mentions}
+              "occurred_at": when, "published_at": when, "source": "GDELT", "url": row[G["url"]], "mentions": mentions,
+              "timestamp_warning": "future_clamped" if future_clamped else ""}
         verb_category = {
             "assault": "conflict", "fight": "conflict", "mass violence": "conflict",
             "threat": "conflict", "coercion": "conflict", "force posture": "conflict",
@@ -269,6 +289,13 @@ RSS_FEEDS = [
     ("ABC Australia", "https://www.abc.net.au/news/feed/51120/rss.xml"),
     ("CBC", "https://www.cbc.ca/webfeed/rss/rss-world"),
     ("Japan Times", "https://www.japantimes.co.jp/feed/"),
+]
+# Reuters has no public RSS.  Google News section search feeds carry
+# Reuters headlines + links only; we never fetch Reuters article bodies.
+REUTERS_FEEDS = [
+    ("Reuters World", "https://news.google.com/rss/search?q=site%3Areuters.com%2Fworld+when%3A1d&hl=en-US&gl=US&ceid=US%3Aen", 50),
+    ("Reuters Business Energy", "https://news.google.com/rss/search?q=site%3Areuters.com%2Fbusiness%2Fenergy+when%3A1d&hl=en-US&gl=US&ceid=US%3Aen", 25),
+    ("Reuters Africa", "https://news.google.com/rss/search?q=site%3Areuters.com%2Fworld%2Fafrica+when%3A1d&hl=en-US&gl=US&ceid=US%3Aen", 25),
 ]
 _RSS_CATEGORY = [
     ("health", ("health", "medical", "disease")),
@@ -394,6 +421,17 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
     """Parse RSS/Atom, keep only editorially useful items."""
     root = ET.fromstring(xml_text)
     items = root.findall(".//item") or root.findall(".//{*}entry")
+    def _item_date(item):
+        for name in ("pubDate", "published", "updated"):
+            el = item.find(name)
+            if el is None:
+                el = item.find(f"{{*}}{name}")
+            if el is not None and (el.text or "").strip():
+                return _rss_date(el.text.strip())
+        return ""
+    # Some feeds (Google News especially) are not newest-first.  Freshness
+    # must not depend on feed order: sort before applying the limit.
+    items = sorted(items, key=_item_date, reverse=True)
     out = []
     for item in items[:limit]:
         def field(*names):
@@ -407,10 +445,26 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
                     return el.get("href")
             return ""
         title = _clean_text(field("title"))
+        if publisher == "Reuters":
+            title = re.sub(r"\s+-\s+Reuters$", "", title).strip()
         url = _clean_url(field("link"))
+        # Older Google News links embed the canonical URL in the guid;
+        # newer ones are opaque.  Extract when present, never scrape to resolve.
+        if "news.google.com" in url:
+            guid = field("guid")
+            try:
+                decoded = base64.urlsafe_b64decode(guid + "=" * (-len(guid) % 4))
+                m = re.search(rb"https://(?:www\.)?reuters\.com/[^\s\x00-\x1f\"']+", decoded)
+                if m:
+                    url = _clean_url(m.group(0).decode("utf-8", "replace"))
+            except Exception:
+                pass
         raw_html = " ".join(field(name) for name in
                             ("description", "summary", "content", "encoded"))
         description = _clean_text(field("description", "summary", "content"))
+        if publisher == "Reuters" and description.lower().startswith(title.lower()):
+            # Google News description is just headline + "Reuters": no summary.
+            description = ""
         categories = [_clean_text(c.text or "") for c in item.findall("category")]
         categories += [_clean_text(c.get("term", "")) for c in item.findall("{*}category")]
         if not title or not url:
@@ -438,12 +492,16 @@ def parse_rss(xml_text: str, publisher: str, *, limit: int = 25) -> list[dict]:
                     category = cat; break
         region, country = _detect_place(f"{title} {summary} {' '.join(categories)}", publisher)
         geo = locate_event(headline=title, summary=summary, country=country, location=region)
+        published_at, pub_clamped = clamp_future_iso(_rss_date(field("pubDate", "published")))
+        source_updated_at, upd_clamped = clamp_future_iso(_rss_date(field("updated")))
+        occurred_at = published_at or source_updated_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
         ev = {"title": title, "summary": summary, "category": category,
               "country": geo["country"] or country, "region": region,
               "latitude": geo["latitude"], "longitude": geo["longitude"],
-              "occurred_at": _rss_date(field("pubDate", "published", "updated")) or datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "published_at": _rss_date(field("pubDate", "published")),
-              "source_updated_at": _rss_date(field("updated")),
+              "occurred_at": occurred_at,
+              "published_at": published_at,
+              "source_updated_at": source_updated_at,
+              "timestamp_warning": "future_clamped" if (pub_clamped or upd_clamped) else "",
               "source": f"RSS: {publisher}", "url": url, "mentions": 1,
               "publisher": publisher, "feed_categories": categories}
         ev.update(choose_image(
@@ -737,14 +795,60 @@ async def enrich_rss_events(client: httpx.AsyncClient, events: list[dict],
     _save_article_cache(cache)
     return [e for e in events if e.get("briefing_scope") != "exclude"]
 
-def _make_rss_fetcher(publisher: str, feed_url: str):
+def _feed_cache_path() -> Path:
+    return Path(os.getenv("CATALYST_FEED_CACHE",
+                          Path(__file__).resolve().parents[2] / "data" / "feed_cache.json"))
+
+def _make_rss_fetcher(publisher: str, feed_url: str, *, enrich: bool = True,
+                      limit: int = 25, delay: float = 0.0, source_name: str = ""):
     async def fetch_rss(client: httpx.AsyncClient) -> list[dict]:
-        response = await client.get(feed_url, headers=UA)
+        if delay:
+            await asyncio.sleep(delay)  # stagger Google News section feeds
+        cache = {}
+        try:
+            cache = json.loads(_feed_cache_path().read_text())
+        except Exception:
+            cache = {}
+        headers = dict(UA)
+        entry = cache.get(feed_url) or {}
+        if entry.get("etag"):
+            headers["If-None-Match"] = entry["etag"]
+        if entry.get("last_modified"):
+            headers["If-Modified-Since"] = entry["last_modified"]
+        response = None
+        for attempt in range(3):
+            response = await client.get(feed_url, headers=headers)
+            if response.status_code not in (429, 503) or attempt == 2:
+                break
+            retry_after = response.headers.get("retry-after", "")
+            try:
+                wait = min(float(retry_after), 10.0)
+            except ValueError:
+                wait = 2.0 * (attempt + 1)
+            await asyncio.sleep(wait)  # backoff, never hammer a limited feed
+        if response.status_code == 304:
+            return []  # unchanged feed: no duplicate load or re-seeing
         response.raise_for_status()
-        events = parse_rss(response.text, publisher)
-        return await enrich_rss_events(client, events)
+        cache[feed_url] = {"etag": response.headers.get("etag", ""),
+                           "last_modified": response.headers.get("last-modified", ""),
+                           "fetched_at": time.time()}
+        try:
+            path = _feed_cache_path(); path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp"); tmp.write_text(json.dumps(cache)); tmp.replace(path)
+        except Exception:
+            pass
+        events = parse_rss(response.text, publisher, limit=limit)
+        if source_name:
+            for ev in events:
+                ev["source"] = source_name
+        return await enrich_rss_events(client, events) if enrich else events
     fetch_rss.__name__ = f"fetch_rss_{publisher.lower().replace(' ', '_')}"
     return fetch_rss
 
 FETCHERS.update({f"RSS: {publisher}": _make_rss_fetcher(publisher, url)
                  for publisher, url in RSS_FEEDS})
+# Reuters: headline/link only via Google News, no article enrichment.
+FETCHERS.update({f"RSS: {name}": _make_rss_fetcher(
+                     "Reuters", url, enrich=False, limit=limit,
+                     delay=1.5 * i, source_name=f"RSS: {name}")
+                 for i, (name, url, limit) in enumerate(REUTERS_FEEDS)})

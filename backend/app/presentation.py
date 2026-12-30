@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote, urlparse
 
 from .editorial import (calibrate_scores, editorial_scope, is_truncated_headline,
@@ -373,13 +373,25 @@ def timestamp_fields(event: dict, sources: list[dict] | None = None) -> dict:
     updated=source_updated
     if updated is None and first_seen and last_seen and last_seen>first_seen and len(sources)>1:
         updated=last_seen
+    # Future source times (scheduled posts, timezone errors, GDELT quarter
+    # stamps) are clamped to first pickup / now so they cannot jump Recent.
+    now=datetime.now(timezone.utc)
+    warning=str(event.get("timestamp_warning") or "")
+    def clamp(dt):
+        nonlocal warning
+        if dt and dt>now+timedelta(minutes=5):
+            warning="future_clamped"
+            return min(first_seen,now) if first_seen else now
+        return dt
+    published,updated,source_updated,occurred=clamp(published),clamp(updated),clamp(source_updated),clamp(occurred)
     candidates=[(published,"Published"),(updated,"Updated")] if (published or updated) else [(occurred,"Recorded"),(first_seen,"First seen")]
     latest_at,latest_label=max(((dt,label) for dt,label in candidates if dt),key=lambda x:x[0],default=(None,"First seen"))
     fmt=lambda dt: dt.astimezone(timezone.utc).isoformat(timespec="seconds") if dt else ""
     return {"published_at":fmt(published),"updated_at":fmt(updated),
             "source_updated_at":fmt(source_updated),"first_seen_at":fmt(first_seen),
             "last_seen_at":fmt(last_seen),"latest_at":fmt(latest_at),
-            "timestamp_at":fmt(latest_at),"timestamp_label":latest_label}
+            "timestamp_at":fmt(latest_at),"timestamp_label":latest_label,
+            "timestamp_warning":warning}
 
 def present_event(event: dict) -> dict:
     """Return a copy enriched with plain-English fields for the UI/API."""

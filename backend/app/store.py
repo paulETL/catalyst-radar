@@ -523,8 +523,8 @@ class Store:
                 "freshness": self.freshness(recent_count=len(recent), window_hours=int(hours))}
 
     def freshness(self, recent_count=None, window_hours=6) -> dict:
-        """Ingestion freshness: sources are checked every 15 minutes.
-        Delayed when no source has succeeded for over 30 minutes."""
+        """Ingestion freshness: sources are checked every 5 minutes.
+        Delayed when no source has succeeded for over 15 minutes."""
         row=self.conn.execute(
             "SELECT MAX(finished_at) t FROM ingestion_runs WHERE status='ok'").fetchone()
         last=row["t"] if row else None
@@ -537,15 +537,15 @@ class Store:
             except Exception:
                 last_dt=None
         age_min=round((now-last_dt).total_seconds()/60) if last_dt else None
-        status="unknown" if last_dt is None else ("delayed" if age_min>30 else "live")
+        status="unknown" if last_dt is None else ("delayed" if age_min>15 else "live")
         if recent_count is None:
             recent_count=self.recent_events(hours=window_hours, limit=1)["count"]
         return {"status": status, "is_live": status=="live",
                 "last_ingestion_at": last or "",
                 "last_updated_at": last or "",
                 "minutes_ago": age_min,
-                "next_expected_at": (last_dt+timedelta(minutes=15)).isoformat(timespec="seconds") if last_dt else "",
-                "check_interval_minutes": 15,
+                "next_expected_at": (last_dt+timedelta(minutes=5)).isoformat(timespec="seconds") if last_dt else "",
+                "check_interval_minutes": 5,
                 "recent_count": recent_count, "recent_window_hours": int(window_hours)}
 
     def impact_summary(self, hours=168) -> dict:
@@ -583,13 +583,45 @@ class Store:
         for r in self.conn.execute(
                 "SELECT source, MAX(finished_at) t FROM ingestion_runs WHERE status='ok' GROUP BY source"):
             last_ok[r["source"]] = r["t"]
+        # Per-source lag: newest source timestamp vs when we checked.
+        newest_by_source: dict[str, str] = {}
+        for r in self.conn.execute("SELECT sources_json FROM events"):
+            try:
+                srcs = json.loads(r["sources_json"] or "[]")
+            except Exception:
+                continue
+            for s in srcs:
+                name = s.get("name") or ""
+                stamp = max(s.get("source_updated_at") or "", s.get("published_at") or "")
+                if name and stamp and stamp > newest_by_source.get(name, ""):
+                    newest_by_source[name] = stamp
+        now_dt = datetime.now(timezone.utc)
+        def _parse(v):
+            try:
+                dt = datetime.fromisoformat(str(v or "").replace("Z", "+00:00"))
+                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                return None
+        source_freshness = {}
+        for name in sorted(set(last_ok) | set(newest_by_source)):
+            checked = _parse(last_ok.get(name)); newest = _parse(newest_by_source.get(name))
+            checked_age = round((now_dt - checked).total_seconds() / 60) if checked else None
+            lag = round((checked - newest).total_seconds() / 60) if (checked and newest) else None
+            source_freshness[name] = {
+                "last_success_at": last_ok.get(name, ""),
+                "checked_minutes_ago": checked_age,
+                "newest_source_at": newest_by_source.get(name, ""),
+                "source_lag_minutes": lag,
+                "stale": bool(checked_age is None or checked_age > 15),
+                "lag_warning": bool(lag is not None and lag > 180),
+            }
         subs = self.conn.execute(
             "SELECT COUNT(*) c FROM newsletter_subscribers WHERE status='active'").fetchone()["c"]
         msgs = self.conn.execute("SELECT COUNT(*) c FROM contact_messages").fetchone()["c"]
         return {"events_total": total, "demo_events": demo,
                 "newsletter_subscribers": subs, "contact_messages": msgs,
                 "intent": self.intent_summary(), "freshness": self.freshness(),
-                "last_success_by_source": last_ok,
+                "last_success_by_source": last_ok, "source_freshness": source_freshness,
                 "recent_runs": runs, "generated_at": now_iso()}
 
 

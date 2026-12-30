@@ -85,7 +85,8 @@ def data_health():
 def methodology():
     return {"scores": METHODOLOGY,
             "sources": [
-                {"name": "Nigerian publisher RSS", "type": "Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay and Nairametrics headlines and descriptions, checked every 15 minutes", "cost": "free"},
+                {"name": "Nigerian publisher RSS", "type": "Premium Times, Punch, Vanguard, Daily Post, Channels TV, BusinessDay, ThisDay and Nairametrics headlines and descriptions, checked every 5 minutes", "cost": "free"},
+                {"name": "Reuters via Google News", "type": "Reuters World, Business/Energy and Africa headlines and links from Google News section feeds, checked every 5 minutes; no Reuters article text is scraped", "cost": "free"},
                 {"name": "Al Jazeera, BBC, Guardian, UN News, ReliefWeb, ABC Australia, CBC and Japan Times RSS", "type": "worldwide reporting for the globe and World Watch; only stories with a concrete Nigeria consequence enter the main briefing", "cost": "free"},
                 {"name": "News reporting feed", "type": "global news signals grouped by article and matched across publishers so duplicates do not repeat", "cost": "free"},
                 {"name": "USGS", "type": "official earthquake monitoring; routine distant quakes go to World Watch, not the main briefing", "cost": "free"},
