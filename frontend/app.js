@@ -87,6 +87,29 @@ async function api(path, opts) {
   if (!r.ok) throw new Error(`API ${r.status}`);
   return r.json();
 }
+/* Header dropdown: all menu items live behind one clean button. */
+(function initMenu(){
+  const button=document.getElementById("menu-button");
+  const menu=document.getElementById("main-menu");
+  if(!button||!menu) return;
+  const close=(focus=false)=>{ menu.hidden=true; button.setAttribute("aria-expanded","false");
+    if(focus) button.focus(); };
+  const open=()=>{ menu.hidden=false; button.setAttribute("aria-expanded","true"); };
+  button.addEventListener("click",()=>{
+    if(menu.hidden) open(); else close();
+  });
+  menu.addEventListener("click",(e)=>{ if(e.target.closest("a")) close(); });
+  document.addEventListener("click",(e)=>{
+    if(!menu.hidden && !e.target.closest(".menu-wrap")) close();
+  });
+  document.addEventListener("keydown",(e)=>{
+    if(e.key==="Escape" && !menu.hidden) close(true);
+    if(e.key==="ArrowDown" && document.activeElement===button){
+      e.preventDefault(); open();
+      const first=menu.querySelector("a"); if(first) first.focus();
+    }
+  });
+})();
 function setNav(page) {
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === page) a.setAttribute("aria-current", "page");
@@ -94,7 +117,9 @@ function setNav(page) {
   });
 }
 function loading(title, text) {
-  app.innerHTML = `<section class="loading" aria-busy="true"><h2>${esc(title)}</h2><p>${esc(text)}</p>
+  app.innerHTML = `<section class="loading" aria-busy="true">
+    <img class="loading-logo" src="logo.svg" alt="" width="72" height="72">
+    <h2>${esc(title)}</h2><p>${esc(text)}</p>
     <div class="skeleton mid"></div><div class="skeleton"></div><div class="skeleton short"></div></section>`;
 }
 function errorBox(title, text) {
@@ -194,6 +219,13 @@ function heatBand(e){
   if(e.heat>=4) return "Watch heat";
   return "Monitored";
 }
+function precisionLine(e){
+  const p=e.location_precision;
+  if(p==="reported coordinates") return "Location precision: reported coordinates. Zoom goes to community scale.";
+  if(p==="named place") return "Location precision: named place in reporting. Zoom goes to that place or state boundary.";
+  if(p==="country") return "Location precision: country only. The globe will not pretend to know the town.";
+  return "Location precision: approximate, from the reporting available.";
+}
 function selectedPanel(e){
   if(!e) return `<div class="selected-signal"><p class="kicker">Selected signal</p>
     <h2>No mapped signal selected</h2><p>Choose a glowing point or a signal from the list.</p></div>`;
@@ -201,6 +233,7 @@ function selectedPanel(e){
     <p class="kicker">${esc(heatBand(e))} · ${esc(e.continent)}</p>
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
     <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${ago(e.occurred_at)}</p>
+    <p class="precision-line">${esc(precisionLine(e))}</p>
     <p>${esc(e.summary)}</p>
     <p class="selected-why"><strong>Why Nigeria should care:</strong> ${esc(e.why)}</p>
     ${reportingLine(e)}
@@ -209,7 +242,8 @@ function selectedPanel(e){
       <span>Nigeria impact <b>${Number(e.nigeria_impact).toFixed(1)}/10</b></span>
       <span>Seriousness <b>${Number(e.severity).toFixed(1)}/10</b></span>
     </div>
-    <a class="button-primary signal-open" href="#/event/${esc(e.id)}">Open full briefing</a>
+    <button type="button" class="button-primary signal-open" data-focus-signal="${esc(e.id)}">Zoom to reported location</button>
+    <a class="button-quiet signal-open" href="#/event/${esc(e.id)}">Open full briefing</a>
   </div>`;
 }
 function globeHero(points, continents, heading = "The world, live. Nigeria in focus.") {
@@ -218,7 +252,8 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
   return `<section class="globe-hero" aria-label="Worldwide event globe">
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-overlay globe-copy">
-      <p class="kicker">Catalyst Radar · Worldwide coverage</p>
+      <p class="kicker hero-brand"><img src="logo.svg" alt="" width="34" height="34">
+        <span>Catalyst Radar · The watchdog globe</span></p>
       <h1>${esc(heading)}</h1>
       <p class="globe-dek">Every glow is a grouped development. Heat blends how serious it is, how much it could matter to Nigeria, and how strongly it is reported.</p>
       <div class="globe-stats" aria-label="Globe coverage">
@@ -235,7 +270,8 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
       <div id="selected-signal">${selectedPanel(top[0])}</div>
       <div class="globe-controls" aria-label="Globe controls">
         <button type="button" id="globe-pause">Pause rotation</button>
-        <button type="button" id="globe-reset">Reset to Nigeria</button>
+        <button type="button" id="globe-nigeria">Nigeria</button>
+        <button type="button" id="globe-reset">Globe</button>
         <button type="button" id="globe-zoom-in" aria-label="Zoom in">+</button>
         <button type="button" id="globe-zoom-out" aria-label="Zoom out">−</button>
       </div>
@@ -252,7 +288,7 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
           <span><strong>${esc(e.headline)}</strong><small>${esc(e.location)} · ${esc(e.continent)} · Heat ${e.heat.toFixed(1)}/10</small></span>
         </button></li>`).join("")}
       </ol>
-      <p class="globe-help">Drag to rotate · Scroll or pinch to zoom · Click a glow to inspect · Double-click to open</p>
+      <p class="globe-help">Click a signal to fly to its reported location · Drag to move · Scroll or pinch to zoom to community level · Double-click a glow to open</p>
     </aside>
     <div class="globe-fallback" id="globe-fallback" hidden>
       <h2>Globe unavailable in this browser</h2>
@@ -294,10 +330,18 @@ function mountGlobe(points){
   };
   const reset=document.getElementById("globe-reset");
   if(reset) reset.onclick=()=>{ if(globeInstance) globeInstance.reset(); if(pause) pause.textContent="Pause rotation"; };
+  const nigeria=document.getElementById("globe-nigeria");
+  if(nigeria) nigeria.onclick=()=>globeInstance && globeInstance.focusNigeria();
   const zin=document.getElementById("globe-zoom-in");
-  if(zin) zin.onclick=()=>globeInstance && globeInstance.zoomBy(1.18);
+  if(zin) zin.onclick=()=>globeInstance && globeInstance.zoomBy(1.65);
   const zout=document.getElementById("globe-zoom-out");
-  if(zout) zout.onclick=()=>globeInstance && globeInstance.zoomBy(0.85);
+  if(zout) zout.onclick=()=>globeInstance && globeInstance.zoomBy(1/1.65);
+  if(selected) selected.onclick=(event)=>{
+    const btn=event.target.closest("[data-focus-signal]");
+    if(!btn||!globeInstance) return;
+    const e=byId.get(btn.dataset.focusSignal);
+    if(e) globeInstance.focusPoint(e);
+  };
 }
 function searchDesk(){
   return `<section class="search-desk" aria-label="Search and filter the briefing">

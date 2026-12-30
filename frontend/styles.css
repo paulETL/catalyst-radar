@@ -273,3 +273,72 @@ button{font:inherit;min-height:44px}
   html{scroll-behavior:auto}
   .pulse-dot{animation:none}
 }
+
+/* ---- Brand system: eagle watchdog + radar orbit ---- */
+:root{--brand-gold:#facc15;--brand-cyan:#40c4ff;--brand-green:#34d399;--brand-ink:#04070d}
+html,body{overflow-x:hidden;max-width:100%}
+.brand{gap:.75rem}
+.brand-logo{width:46px;height:46px;border-radius:50%;flex:0 0 auto;
+  box-shadow:0 0 0 1px rgba(125,211,252,.35),0 0 24px rgba(64,196,255,.35)}
+.brand-text{display:flex;flex-direction:column;line-height:1.05;font-size:1.02rem}
+.brand-text small{font-family:var(--mono);font-size:.58rem;font-weight:650;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--gold);margin-top:.22rem}
+.hero-brand{display:flex;align-items:center;gap:.6rem}
+.hero-brand img{border-radius:50%;box-shadow:0 0 18px rgba(64,196,255,.4)}
+.loading-logo{display:block;border-radius:50%;margin-bottom:.8rem;
+  box-shadow:0 0 26px rgba(64,196,255,.35)}
+.footer-brand{display:flex;align-items:center;gap:.85rem}
+.footer-brand img{border-radius:50%;flex:0 0 auto}
+.footer-brand span{display:flex;flex-direction:column;line-height:1.05}
+.footer-brand em{font-style:normal;color:var(--cyan);margin-left:.3rem}
+.footer-brand small{font-family:var(--mono);font-size:.6rem;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--gold);margin-top:.25rem}
+
+/* ---- Header dropdown menu: clean on every screen, no sideways scroll ---- */
+.site-header{justify-content:flex-start}
+.header-status{margin-left:auto}
+.menu-wrap{position:relative;margin-left:auto;flex:0 0 auto}
+.header-status + .menu-wrap{margin-left:0}
+.menu-button{display:inline-flex;align-items:center;gap:.55rem;min-height:44px;
+  background:rgba(64,196,255,.08);border:1px solid var(--line-strong);color:var(--text);
+  border-radius:999px;padding:.55rem 1rem;font-weight:750;letter-spacing:.06em;
+  text-transform:uppercase;font-size:.78rem;cursor:pointer}
+.menu-button:hover,.menu-button[aria-expanded="true"]{background:var(--cyan);color:#02131f;border-color:var(--cyan)}
+.menu-bars{display:inline-flex;flex-direction:column;gap:3.5px}
+.menu-bars span{display:block;width:17px;height:2px;background:currentColor;border-radius:2px}
+.main-nav{position:absolute;right:0;top:calc(100% + .65rem);z-index:60;
+  display:flex;flex-direction:column;gap:.15rem;min-width:min(280px,calc(100vw - 2rem));
+  margin:0;overflow:visible;padding:.55rem;border:1px solid var(--line-strong);
+  border-radius:16px;background:rgba(5,13,24,.97);
+  box-shadow:0 28px 70px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);
+  backdrop-filter:blur(18px)}
+.main-nav[hidden]{display:none}
+.main-nav a{display:flex;align-items:center;justify-content:space-between;gap:1rem;
+  padding:.72rem .85rem;border-radius:10px;font-size:.86rem;white-space:normal}
+.main-nav a[aria-current="page"]::after{content:"●";font-size:.55rem;color:#02131f}
+.main-nav a:hover{background:rgba(64,196,255,.14)}
+
+/* ---- Deep-zoom HUD + precision ---- */
+.globe-hud{position:absolute;left:1.25rem;bottom:1.25rem;z-index:7;pointer-events:none;
+  font-family:var(--mono);font-size:.72rem;font-weight:700;letter-spacing:.09em;
+  text-transform:uppercase;color:#dff3ff;background:rgba(4,12,22,.82);
+  border:1px solid var(--line-strong);border-radius:999px;padding:.5rem .8rem;
+  backdrop-filter:blur(10px);max-width:calc(100% - 2.5rem)}
+.precision-line{font-family:var(--mono);font-size:.7rem;letter-spacing:.04em;
+  color:var(--gold)!important;border:1px dashed rgba(250,204,21,.4);
+  border-radius:10px;padding:.5rem .65rem;background:rgba(250,204,21,.05)}
+.signal-open{margin-top:.55rem}
+button.signal-open{width:100%;text-align:center}
+a.signal-open{display:block;text-align:center}
+
+@media (max-width:900px){
+  .globe-hud{left:1rem;bottom:auto;top:.8rem}
+  .brand-logo{width:40px;height:40px}
+}
+@media (max-width:620px){
+  .brand-text{font-size:.88rem}
+  .brand-text small{font-size:.5rem;letter-spacing:.16em}
+  .menu-button{padding:.5rem .8rem}
+  .globe-controls{flex-wrap:wrap}
+  .globe-controls button{flex:1 1 30%}
+}

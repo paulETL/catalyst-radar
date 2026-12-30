@@ -6,24 +6,37 @@
 <title>Catalyst Radar — Worldwide event intelligence, through a Nigerian lens</title>
 <meta name="description" content="A live globe of world developments, ranked by what they mean for Nigeria: what happened, why it matters, who is reporting it, and what to watch next.">
 <meta name="theme-color" content="#04070d">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="logo.svg">
+<meta property="og:title" content="Catalyst Radar">
+<meta property="og:description" content="The watchdog globe: worldwide developments ranked by what they mean for Nigeria.">
+<meta property="og:image" content="logo.svg">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="logo.svg">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <a class="skip-link" href="#app">Skip to briefing</a>
 <header class="site-header">
   <a class="brand" href="#/" aria-label="Catalyst Radar home">
-    <span class="brand-mark" aria-hidden="true"><span></span></span>
-    <span class="brand-text">CATALYST<em>RADAR</em></span>
+    <img class="brand-logo" src="logo.svg" alt="" width="44" height="44">
+    <span class="brand-text">CATALYST<em>RADAR</em><small>The watchdog globe</small></span>
   </a>
-  <p class="header-brief">Worldwide signals · Nigerian consequence</p>
-  <nav class="main-nav" aria-label="Main">
-    <a href="#/" data-nav="feed">Globe</a>
-    <a href="#/impact" data-nav="impact">Nigeria exposure</a>
-    <a href="#/map" data-nav="map">World map</a>
-    <a href="#/watchlists" data-nav="watchlists">Watchlists</a>
-    <a href="#/methodology" data-nav="methodology">How we judge</a>
-    <a href="#/health" data-nav="health">Data health</a>
-  </nav>
+  <div class="menu-wrap">
+    <button type="button" class="menu-button" id="menu-button" aria-haspopup="true"
+      aria-expanded="false" aria-controls="main-menu">
+      <span class="menu-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+      Menu
+    </button>
+    <nav class="main-nav" id="main-menu" aria-label="Main" hidden>
+      <a href="#/" data-nav="feed">Globe</a>
+      <a href="#/impact" data-nav="impact">Nigeria exposure</a>
+      <a href="#/map" data-nav="map">World map</a>
+      <a href="#/watchlists" data-nav="watchlists">Watchlists</a>
+      <a href="#/methodology" data-nav="methodology">How we judge</a>
+      <a href="#/health" data-nav="health">Data health</a>
+    </nav>
+  </div>
   <div class="header-status" role="status" aria-live="polite">
     <span class="pulse-dot" aria-hidden="true"></span>
     <span id="status-line">Opening the radar…</span>
@@ -32,13 +45,14 @@
 <main id="app" tabindex="-1"></main>
 <footer class="site-footer">
   <div>
-    <p class="footer-brand">Catalyst Radar</p>
+    <p class="footer-brand"><img src="logo.svg" alt="" width="54" height="54">
+      <span>CATALYST<em>RADAR</em><small>The watchdog globe</small></span></p>
     <p>Worldwide reporting and official monitoring feeds, ranked by consequence for Nigeria. Scores help you decide what to read first; they are not predictions.</p>
   </div>
   <div>
     <p><a href="#/methodology">How we judge importance and confidence</a></p>
     <p><a href="#/health">Check whether the data is fresh</a></p>
-    <p class="footer-small">Globe boundaries: Natural Earth. Event heat blends seriousness, Nigeria consequence and corroboration.</p>
+    <p class="footer-small">Globe and state boundaries: Natural Earth. Place labels: Natural Earth populated places. Event heat blends seriousness, Nigeria consequence and corroboration.</p>
   </div>
 </footer>
 <script src="config.js"></script>

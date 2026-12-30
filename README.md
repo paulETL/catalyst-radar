@@ -25,7 +25,11 @@ no manual posting.
   continents, country borders, atmosphere, graticule and an event heat layer.
   Drag to rotate, scroll/pinch to zoom, click a glow or hottest-signal list
   item to inspect it. Nigeria is highlighted as home base; coverage is
-  worldwide. Boundaries are vendored Natural Earth data: no tiles, no key,
+  worldwide. Clicking a signal flies the globe to its reported location —
+  country, state, city or community depth, matched to how precise the
+  reporting actually is — with state/province boundaries and nearby place
+  labels from a lazy-loaded Natural Earth admin-1 layer. Boundaries are
+  vendored Natural Earth data: no tiles, no key,
   no CDN dependency.
 - **Search & filters** — keyword, category, time window.
 - **Watchlists** — keywords/categories/countries + minimum Nigeria impact,
