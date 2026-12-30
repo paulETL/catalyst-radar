@@ -117,6 +117,21 @@ document.addEventListener("click", (event) => {
     holder ? holder.dataset.continent : "",
     holder ? (holder.dataset.category || "") : "");
 });
+/* Card See more: headline + short preview by default; full brief inline
+   on demand, so the page stays short until the reader asks. */
+document.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-card-toggle]");
+  if (!btn) return;
+  const panel = document.getElementById(btn.getAttribute("aria-controls"));
+  if (!panel) return;
+  const opening = panel.hidden;
+  panel.hidden = !opening;
+  btn.setAttribute("aria-expanded", String(opening));
+  btn.textContent = opening ? "Show less" : "See more";
+  trackIntent(opening ? "see_more" : "show_less",
+    btn.dataset.intentSection || "briefing",
+    btn.dataset.continent || "", btn.dataset.category || "");
+});
 /* See more sections: long lists render one batch at a time, so the page
    stays short and each expansion tells us what readers want to see. */
 const SEE_MORE_BATCH = 6;
@@ -263,11 +278,40 @@ function assessment(e, compact = false) {
   </dl>`;
 }
 function metaLine(e) {
-  return `<p class="story-meta"><span class="subject">${esc(e.categoryLabel)}</span> · ${esc(e.location)} · ${ago(e.occurred_at)}</p>`;
+  return `<p class="story-meta"><span class="subject">${esc(e.categoryLabel)}</span> · ${esc(e.location)} · ${ago(e.occurred_at)} · ${esc(e.publisher)}</p>`;
 }
 function reportingLine(e) {
   const names = e.publisherNames.length ? e.publisherNames.join(", ") : e.publisher;
   return `<p class="byline reporting-line"><strong>${esc(e.status)}:</strong> ${esc(names)}</p>`;
+}
+/* Short preview only: 1-2 lines of the news paragraph by default. */
+function previewText(text, limit = 165) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= limit) return clean;
+  const cut = clean.slice(0, limit);
+  const stop = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(" "));
+  return (stop > limit * 0.55 ? cut.slice(0, stop) : cut).trimEnd() + "…";
+}
+let cardBriefSeq = 0;
+function cardBrief(e, section = "briefing") {
+  const id = `card-brief-${++cardBriefSeq}`;
+  return `<button type="button" class="button-quiet card-toggle" data-card-toggle
+      aria-expanded="false" aria-controls="${id}"
+      data-intent-section="${esc(section)}" data-continent="${esc(e.continent)}"
+      data-category="${esc(e.category || "")}">See more</button>
+    <div class="card-brief" id="${id}" hidden>
+      <p>${esc(e.summary)}</p>
+      <p class="why"><strong>Why Nigeria should care:</strong> ${esc(e.why)}</p>
+      <p><strong>Watch next:</strong> ${esc(e.watch)}</p>
+      ${reportingLine(e)}
+      ${e.location_precision ? `<p class="precision-line">${esc(precisionLine(e))}</p>` : ""}
+      <div class="signal-metrics" aria-label="Story assessment">
+        <span>Nigeria impact <b>${Number(e.nigeria_impact).toFixed(1)}/10 · ${esc(e.impactLabel)}</b></span>
+        <span>Seriousness <b>${Number(e.severity).toFixed(1)}/10 · ${esc(e.severityLabel)}</b></span>
+        <span>Support <b>${esc(e.confidenceText)}</b></span>
+      </div>
+      <p class="card-read"><a href="#/event/${esc(e.id)}"><strong>Read full report</strong></a></p>
+    </div>`;
 }
 function imageFigure(e, variant = "card", eager = false) {
   const label = `${e.categoryLabel} · ${e.location}`;
@@ -297,41 +341,30 @@ function leadStory(e) {
     ${imageFigure(e, "lead", true)}
     ${metaLine(e)}
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
-    <p class="standfirst">${esc(e.summary)}</p>
-    ${reportingLine(e)}
-    <p class="byline">First seen ${ago(e.first_seen_at || e.occurred_at)}</p>
-    <div class="why-box"><h3>Why Nigeria should care</h3><p>${esc(e.why)}</p></div>
-    ${assessment(e)}
-    <p><a href="#/event/${esc(e.id)}"><strong>Read the full briefing on this story</strong></a></p>
+    <p class="standfirst card-preview">${esc(previewText(e.summary, 260))}</p>
+    <p class="why card-why-line"><strong>Why it matters:</strong> ${esc(previewText(e.why, 130))}</p>
+    ${cardBrief(e, "briefing")}
   </article>`;
 }
-function rankedStory(e, index) {
+function rankedStory(e, index, section = "briefing") {
   return `<li data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     <div class="rank" aria-hidden="true">${index}</div>
     <article class="ranked-body">
       ${imageFigure(e, "thumb")}
       <div class="ranked-copy">${metaLine(e)}
       <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
-      <p>${esc(e.summary)}</p>
-      <p class="why"><strong>Why it matters:</strong> ${esc(e.why)}</p>
-      ${reportingLine(e)}</div>
+      <p class="card-preview">${esc(previewText(e.summary))}</p>
+      ${cardBrief(e, section)}</div>
     </article>
-    <aside class="mini-assessment" aria-label="Assessment">
-      <p>Importance for Nigeria<br><b>${Number(e.nigeria_impact).toFixed(1)}/10 · ${esc(e.impactLabel)}</b></p>
-      <p>How serious<br><b>${Number(e.severity).toFixed(1)}/10 · ${esc(e.severityLabel)}</b></p>
-      <p>Support<br><b>${esc(e.confidenceText)}</b></p>
-    </aside>
   </li>`;
 }
-function storyBlock(e) {
+function storyBlock(e, section = "briefing") {
   return `<article class="story" data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     ${imageFigure(e, "card")}
     ${metaLine(e)}
     <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
-    <p>${esc(e.summary)}</p>
-    <p><strong>Why it matters:</strong> ${esc(e.why)}</p>
-    ${reportingLine(e)}
-    ${assessment(e, true)}
+    <p class="card-preview">${esc(previewText(e.summary))}</p>
+    ${cardBrief(e, section)}
   </article>`;
 }
 function exposureRail(sectors) {
@@ -356,7 +389,7 @@ function exposureRail(sectors) {
 function briefingSummary(events) {
   if (!events.length) return "";
   const [first, second, third] = events;
-  let text = `The story to read first is <strong>${esc(first.headline)}</strong>. ${esc(first.why)}`;
+  let text = `The story to read first is <strong>${esc(first.headline)}</strong>. ${esc(previewText(first.why, 140))}`;
   if (second) text += ` Also in the briefing: <strong>${esc(second.headline)}</strong>.`;
   if (third) text += ` And <strong>${esc(third.headline)}</strong>.`;
   return text;
@@ -381,17 +414,10 @@ function selectedPanel(e){
   return `<div class="selected-signal" data-intent-section="selected_signal" data-continent="${esc(e.continent)}" data-category="${esc(e.category || "")}">
     <p class="kicker">${esc(heatBand(e))} · ${esc(e.continent)}</p>
     <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
-    <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${ago(e.occurred_at)}</p>
-    <p class="precision-line">${esc(precisionLine(e))}</p>
+    <p class="selected-meta">${esc(e.categoryLabel)} · ${esc(e.location)} · ${ago(e.occurred_at)} · ${esc(e.publisher)}</p>
     ${imageFigure(e, "signal")}
-    <p>${esc(e.summary)}</p>
-    <p class="selected-why"><strong>Why Nigeria should care:</strong> ${esc(e.why)}</p>
-    ${reportingLine(e)}
-    <div class="signal-metrics" aria-label="Signal assessment">
-      <span>Heat <b>${e.heat.toFixed(1)}/10</b></span>
-      <span>Nigeria impact <b>${Number(e.nigeria_impact).toFixed(1)}/10</b></span>
-      <span>Seriousness <b>${Number(e.severity).toFixed(1)}/10</b></span>
-    </div>
+    <p class="card-preview">${esc(previewText(e.summary))}</p>
+    ${cardBrief(e, "selected_signal")}
     <button type="button" class="button-primary signal-open" data-focus-signal="${esc(e.id)}">Zoom to reported location</button>
     <a class="button-quiet signal-open" href="#/event/${esc(e.id)}">Open full briefing</a>
   </div>`;
@@ -591,14 +617,14 @@ async function viewFeed() {
       </section>` : ""}
       ${more.length ? `<section>
         <div class="section-head"><h2>More developments</h2><p>${more.length} tracked, lower immediate importance</p></div>
-        ${seeMoreList({items: more, renderItem: (e) => storyBlock(e), initial: 6,
+        ${seeMoreList({items: more, renderItem: (e) => storyBlock(e, "more_developments"), initial: 6,
                        listTag: "div", listClass: "more-grid",
                        label: "developments", section: "more_developments"})}
       </section>` : ""}
       ${worldWatch.length && !filtered ? `<section class="world-watch">
         <div class="section-head"><h2>World Watch</h2><p>Major abroad, kept out of the main Nigeria briefing</p></div>
         <p class="dek">These signals appear on the globe because coverage is worldwide. They stay out of the Nigeria briefing until a direct consequence is established.</p>
-        ${seeMoreList({items: worldWatch, renderItem: (e) => storyBlock(e), initial: 6,
+        ${seeMoreList({items: worldWatch, renderItem: (e) => storyBlock(e, "world_watch"), initial: 6,
                        listTag: "div", listClass: "more-grid",
                        label: "World Watch signals", section: "world_watch"})}
       </section>` : ""}`;
@@ -609,7 +635,7 @@ async function viewFeed() {
     statusLine.textContent = "Live reporting could not be loaded. Showing clearly labelled examples only.";
     app.innerHTML = `<section class="error-box"><h2>Live briefing unavailable</h2>
       <p>We could not reach the Catalyst Radar data service. The examples below show the layout only; they are not live news.</p></section>
-      <div class="more-grid">${DEMO.map(storyBlock).join("")}</div>`;
+      <div class="more-grid">${DEMO.map((e) => storyBlock(e)).join("")}</div>`;
   }
 }
 
@@ -659,8 +685,11 @@ async function viewEvent(id) {
     ${sources ? `<ul class="source-list">${sources}</ul>` : "<p>No source link is available for this example.</p>"}
     <p class="byline">Reports of the same story from different publishers are grouped here, so corroboration strengthens one briefing item instead of repeating it.</p>
     ${related.length ? `<section class="related"><h2>Related developments</h2>
-      <div class="more-grid">${related.map(storyBlock).join("")}</div></section>` : ""}
+      ${seeMoreList({items: related, renderItem: (e) => storyBlock(e, "related"),
+                     initial: 3, listTag: "div", listClass: "more-grid",
+                     label: "related developments", section: "related"})}</section>` : ""}
   </article>`;
+  bindSeeMore();
 }
 
 async function viewImpact() {
@@ -692,7 +721,7 @@ async function viewImpact() {
         : `<section class="empty"><h2>No clear exposure yet</h2><p>The current briefing does not point to pressure in a specific area.</p></section>`}
       <section>
         <div class="section-head"><h2>Stories driving this reading</h2><p>Highest importance for Nigeria first</p></div>
-        ${events.length ? seeMoreList({items: events, renderItem: (e, i) => rankedStory(e, i + 1),
+        ${events.length ? seeMoreList({items: events, renderItem: (e, i) => rankedStory(e, i + 1, "impact"),
             initial: 6, label: "stories", section: "impact"})
           : "<p>No stories are available yet.</p>"}
       </section>`;
@@ -722,7 +751,7 @@ async function viewMap() {
         <section>
           <div class="section-head"><h2>${esc(continent)}</h2><p>${items.length} mapped ${items.length===1?"signal":"signals"} · hottest first</p></div>
           ${seeMoreList({items: [...items].sort((a,b)=>b.heat-a.heat),
-                         renderItem: (e, i) => rankedStory(e, i + 1), initial: 4,
+                         renderItem: (e, i) => rankedStory(e, i + 1, "map_continent"), initial: 4,
                          label: `${continent} signals`, section: "map_continent",
                          continent})}
         </section>`).join("")}
@@ -783,11 +812,15 @@ async function viewWatchlists() {
           <h3>${esc(w.name)}</h3>
           <p class="byline">Watching: ${esc(w.keywords.join(", ") || "any words")} · Subjects: ${esc(w.categories.join(", ") || "any")} · Places: ${esc(w.countries.join(", ") || "anywhere")} · Nigeria importance at least ${w.min_impact}/10</p>
           <p><strong>${matches.length}</strong> matching ${matches.length === 1 ? "story" : "stories"} in the current briefing.</p>
-          ${matches.length ? `<div class="more-grid">${matches.slice(0, 6).map(storyBlock).join("")}</div>`
+          ${matches.length ? seeMoreList({items: matches,
+              renderItem: (e) => storyBlock(e, "watchlist"), initial: 3,
+              listTag: "div", listClass: "more-grid",
+              label: "matching stories", section: "watchlist"})
             : "<p>Nothing matches right now. That can change as new reporting arrives.</p>"}
           <p><button class="button-quiet" data-del="${w.id}">Delete this watchlist</button></p>
         </section>`;
       }).join("");
+      bindSeeMore(list);
       list.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
         await api(`/api/watchlists/${b.dataset.del}`, {method:"DELETE"}); render();
       });

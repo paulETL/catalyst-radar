@@ -145,7 +145,8 @@ class ContactIn(BaseModel):
 
 INTENT_EVENT_TYPES = {"see_more", "show_less", "signal_select", "signal_open"}
 INTENT_SECTIONS = {"", "hottest_signals", "map_continent", "more_developments",
-                   "world_watch", "briefing", "selected_signal", "impact"}
+                   "world_watch", "briefing", "selected_signal", "impact",
+                   "related", "watchlist"}
 INTENT_CONTINENTS = {"", "Africa", "Asia", "Europe", "North America",
                      "South America", "Oceania", "Antarctica", "World"}
 INTENT_CATEGORIES = {"", "energy", "economy", "conflict", "disaster", "health",
