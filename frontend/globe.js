@@ -103,13 +103,71 @@
     });
   }
 
-  function heatColor(point, alpha) {
+  function isLightTheme() {
+    return typeof document !== "undefined" &&
+      document.documentElement.dataset.theme === "light";
+  }
+  function heatColor(point, alpha, light) {
     const impact = Number(point.nigeria_impact || 0);
     const heat = Number(point.heat || point.severity || 0);
+    if (light) {
+      if (impact >= 7 || heat >= 7.5) return `rgba(185,28,28,${alpha})`;
+      if (impact >= 4.5 || heat >= 5.5) return `rgba(194,65,12,${alpha})`;
+      if (heat >= 4) return `rgba(180,83,9,${alpha})`;
+      return `rgba(3,105,161,${alpha})`;
+    }
     if (impact >= 7 || heat >= 7.5) return `rgba(255,72,48,${alpha})`;
     if (impact >= 4.5 || heat >= 5.5) return `rgba(255,166,0,${alpha})`;
     if (heat >= 4) return `rgba(255,214,64,${alpha})`;
     return `rgba(64,196,255,${alpha})`;
+  }
+  /* Canvas palette per theme: daylight globe in light mode, not an invert. */
+  function palette(light) {
+    return light ? {
+      bgDeep:"#cfe3f5", bgMid:"#e8f1fa", bgEdge:"#f7fafc",
+      star:"rgba(3,105,161,0.35)", halo:"3,105,161",
+      ocean:["#bcd9f2","#93c2e6","#6fa8d8","#4f8fc4"],
+      graticule:"rgba(11,60,96,0.16)",
+      land:"rgba(248,250,252,0.97)", landStroke:"rgba(51,102,140,0.55)",
+      nigeria:"rgba(21,128,61,0.92)", nigeriaStroke:"rgba(146,64,14,0.95)",
+      admin:"rgba(219,234,254,0.55)", adminNigeria:"rgba(187,247,208,0.55)",
+      adminSelected:"rgba(34,197,94,0.45)",
+      adminStroke:"rgba(51,102,140,0.5)", adminNigeriaStroke:"rgba(21,128,61,0.6)",
+      selectedStroke:"rgba(146,64,14,0.95)",
+      labelSelected:"#7c2d12", label:"rgba(11,34,57,0.94)",
+      placeCapital:"#0b2239", place:"rgba(20,55,84,0.92)",
+      dotCapital:"#b45309", dot:"rgba(3,105,161,0.9)",
+      labelBg:"rgba(255,255,255,0.78)",
+      ring:"rgba(146,64,14,0.4)", crosshair:"rgba(146,64,14,0.8)",
+      markerCore:"#ffffff", markerOutline:"rgba(11,34,57,0.9)",
+      shadeLight:"rgba(255,255,255,", shadeDark:"rgba(30,64,100,",
+      limb:"rgba(51,102,140,0.7)",
+      homeLabel:"rgba(124,45,18,0.97)", homeLine:"rgba(146,64,14,0.8)",
+      calloutBg:"rgba(255,255,255,0.95)", calloutStroke:"rgba(146,64,14,0.7)",
+      calloutTitle:"#0b2239", calloutSub:"#92400e",
+    } : {
+      bgDeep:"#0a2238", bgMid:"#050b16", bgEdge:"#02040a",
+      star:"#cfe8ff", halo:"64,196,255",
+      ocean:["#1d4e6e","#0e2c47","#071a2e","#04101f"],
+      graticule:"rgba(125,211,252,0.13)",
+      land:"rgba(18,52,74,0.96)", landStroke:"rgba(125,211,252,0.38)",
+      nigeria:"rgba(22,101,52,0.96)", nigeriaStroke:"rgba(250,204,21,0.95)",
+      admin:"rgba(24,68,96,0.42)", adminNigeria:"rgba(22,101,52,0.42)",
+      adminSelected:"rgba(34,120,72,0.55)",
+      adminStroke:"rgba(125,211,252,0.42)", adminNigeriaStroke:"rgba(134,239,172,0.55)",
+      selectedStroke:"rgba(250,204,21,0.95)",
+      labelSelected:"#fde68a", label:"rgba(196,216,234,0.92)",
+      placeCapital:"#ffffff", place:"rgba(234,246,255,0.9)",
+      dotCapital:"#facc15", dot:"rgba(125,211,252,0.9)",
+      labelBg:"rgba(3,10,20,0.62)",
+      ring:"rgba(250,204,21,0.34)", crosshair:"rgba(250,204,21,0.75)",
+      markerCore:"#ffffff", markerOutline:"rgba(255,255,255,0.95)",
+      shadeLight:"rgba(255,255,255,", shadeDark:"rgba(0,0,0,",
+      limb:"rgba(125,211,252,0.65)",
+      homeLabel:"rgba(250,204,21,0.95)", homeLine:"rgba(250,204,21,0.7)",
+      calloutBg:"rgba(4,12,22,0.92)", calloutStroke:"rgba(250,204,21,0.65)",
+      calloutTitle:"#ffffff", calloutSub:"#facc15",
+    };
   }
 
   function mount(container, points, options = {}) {
@@ -239,7 +297,7 @@
       }
     }
 
-    function drawLabels(candidates, w, h) {
+    function drawLabels(candidates, w, h, pal) {
       // Greedy collision avoidance, most important first.
       const placed = [];
       ctx.textBaseline = "middle";
@@ -255,7 +313,7 @@
           ctx.fillStyle = item.dot;
           ctx.beginPath(); ctx.arc(item.x - 7, item.y, 2.4, 0, 7); ctx.fill();
         }
-        ctx.fillStyle = "rgba(3,10,20,0.62)";
+        ctx.fillStyle = pal.labelBg;
         ctx.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
         ctx.fillStyle = item.color;
         ctx.fillText(item.text, item.x, item.y);
@@ -270,34 +328,36 @@
       const cx = w / 2, cy = h / 2;
       const radius = Math.min(w, h) * 0.465 * state.zoom;
       const deep = state.zoom >= 2.4;
+      const light = isLightTheme();
+      const pal = palette(light);
       const globeFade = clamp(1 - (state.zoom - 1.6) / 1.1, 0, 1);
       ctx.clearRect(0, 0, w, h);
 
       const bg = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.1, cx, cy, Math.max(w, h) * 0.75);
-      bg.addColorStop(0, deep ? "#0a2238" : "#0a1626");
-      bg.addColorStop(0.55, "#050b16");
-      bg.addColorStop(1, "#02040a");
+      bg.addColorStop(0, deep ? pal.bgDeep : (light ? pal.bgMid : "#0a1626"));
+      bg.addColorStop(0.55, pal.bgMid);
+      bg.addColorStop(1, pal.bgEdge);
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
       if (globeFade > 0) {
         for (const s of stars) {
           ctx.globalAlpha = s.a * globeFade;
-          ctx.fillStyle = "#cfe8ff";
+          ctx.fillStyle = pal.star;
           ctx.beginPath(); ctx.arc(s.x * w, s.y * h, s.r * dpr, 0, 7); ctx.fill();
         }
         ctx.globalAlpha = 1;
         const halo = ctx.createRadialGradient(cx, cy, radius * 0.96, cx, cy, radius * 1.22);
-        halo.addColorStop(0, `rgba(64,196,255,${0.34 * globeFade})`);
-        halo.addColorStop(0.55, `rgba(64,196,255,${0.12 * globeFade})`);
-        halo.addColorStop(1, "rgba(64,196,255,0)");
+        halo.addColorStop(0, `rgba(${pal.halo},${0.34 * globeFade})`);
+        halo.addColorStop(0.55, `rgba(${pal.halo},${0.12 * globeFade})`);
+        halo.addColorStop(1, `rgba(${pal.halo},0)`);
         ctx.fillStyle = halo;
         ctx.beginPath(); ctx.arc(cx, cy, radius * 1.22, 0, 7); ctx.fill();
         const ocean = ctx.createRadialGradient(
           cx - radius * 0.42, cy - radius * 0.46, radius * 0.1, cx, cy, radius * 1.05);
-        ocean.addColorStop(0, "#1d4e6e");
-        ocean.addColorStop(0.45, "#0e2c47");
-        ocean.addColorStop(0.82, "#071a2e");
-        ocean.addColorStop(1, "#04101f");
+        ocean.addColorStop(0, pal.ocean[0]);
+        ocean.addColorStop(0.45, pal.ocean[1]);
+        ocean.addColorStop(0.82, pal.ocean[2]);
+        ocean.addColorStop(1, pal.ocean[3]);
         ctx.fillStyle = ocean;
         ctx.beginPath(); ctx.arc(cx, cy, radius, 0, 7); ctx.fill();
       }
@@ -313,7 +373,7 @@
       const spacing = state.zoom < 3 ? 20 : state.zoom < 10 ? 5
         : state.zoom < 40 ? 1 : state.zoom < 140 ? 0.25 : 0.1;
       ctx.lineWidth = Math.max(0.6, dpr * 0.6);
-      ctx.strokeStyle = "rgba(125,211,252,0.13)";
+      ctx.strokeStyle = pal.graticule;
       const b = viewBounds();
       const lonStart = Math.floor((state.lon - b.lonSpan) / spacing) * spacing;
       for (let lon = lonStart; lon <= state.lon + b.lonSpan; lon += spacing) {
@@ -358,9 +418,9 @@
             if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
           });
           ctx.closePath();
-          ctx.fillStyle = isNigeria ? "rgba(22,101,52,0.96)" : "rgba(18,52,74,0.96)";
+          ctx.fillStyle = isNigeria ? pal.nigeria : pal.land;
           ctx.fill();
-          ctx.strokeStyle = isNigeria ? "rgba(250,204,21,0.95)" : "rgba(125,211,252,0.38)";
+          ctx.strokeStyle = isNigeria ? pal.nigeriaStroke : pal.landStroke;
           ctx.lineWidth = (isNigeria ? 1.4 : 0.7) * dpr;
           ctx.stroke();
         }
@@ -386,11 +446,11 @@
               if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
             }
             ctx.closePath();
-            ctx.fillStyle = containsSelected ? "rgba(34,120,72,0.55)"
-              : isNigeria ? "rgba(22,101,52,0.42)" : "rgba(24,68,96,0.42)";
+            ctx.fillStyle = containsSelected ? pal.adminSelected
+              : isNigeria ? pal.adminNigeria : pal.admin;
             ctx.fill();
-            ctx.strokeStyle = containsSelected ? "rgba(250,204,21,0.95)"
-              : isNigeria ? "rgba(134,239,172,0.55)" : "rgba(125,211,252,0.42)";
+            ctx.strokeStyle = containsSelected ? pal.selectedStroke
+              : isNigeria ? pal.adminNigeriaStroke : pal.adminStroke;
             ctx.lineWidth = (containsSelected ? 1.8 : 0.9) * dpr;
             ctx.stroke();
           }
@@ -404,7 +464,7 @@
                 labelCandidates.push({
                   text: feature.name, x: x - 20 * dpr, y,
                   font: `600 ${clamp(11 * dpr + state.zoom / 14, 11, 17) * dpr}px ${"Inter, sans-serif"}`,
-                  color: containsSelected ? "#fde68a" : "rgba(196,216,234,0.92)",
+                  color: containsSelected ? pal.labelSelected : pal.label,
                   priority: containsSelected ? -1 : 10 - Math.min(9, screenSpan / (90 * dpr)),
                 });
               }
@@ -424,8 +484,8 @@
             labelCandidates.push({
               text: place.name, x: x + 9 * dpr, y,
               font: `${place.capital ? "700" : "550"} ${clamp(10.5 * dpr + state.zoom / 22, 10.5, 15) * dpr}px Inter, sans-serif`,
-              color: place.capital ? "#ffffff" : "rgba(234,246,255,0.9)",
-              dot: place.capital ? "#facc15" : "rgba(125,211,252,0.9)",
+              color: place.capital ? pal.placeCapital : pal.place,
+              dot: place.capital ? pal.dotCapital : pal.dot,
               priority: place.rank,
             });
           }
@@ -433,7 +493,7 @@
       }
 
       // Heat layer (screen-capped glow so deep zoom stays readable).
-      ctx.globalCompositeOperation = "lighter";
+      ctx.globalCompositeOperation = light ? "source-over" : "lighter";
       const projected = [];
       for (const point of points) {
         if (point.latitude == null || point.longitude == null) continue;
@@ -444,9 +504,9 @@
         const heat = clamp(Number(point.heat || point.severity || 4), 1, 10);
         const glowR = clamp((26 + heat * 7) * dpr * (0.55 + v[2] * 0.45), 18 * dpr, 96 * dpr);
         const grad = ctx.createRadialGradient(x, y, 0, x, y, glowR);
-        grad.addColorStop(0, heatColor(point, 0.50));
-        grad.addColorStop(0.45, heatColor(point, 0.22));
-        grad.addColorStop(1, heatColor(point, 0));
+        grad.addColorStop(0, heatColor(point, light ? 0.38 : 0.50, light));
+        grad.addColorStop(0.45, heatColor(point, light ? 0.18 : 0.22, light));
+        grad.addColorStop(1, heatColor(point, 0, light));
         ctx.fillStyle = grad;
         ctx.beginPath(); ctx.arc(x, y, glowR, 0, 7); ctx.fill();
         projected.push({ point, x, y, z: v[2], heat });
@@ -459,18 +519,18 @@
         const selected = item.point.id === state.selectedId;
         const hovered = item.point.id === state.hoverId;
         const core = clamp((3 + item.heat * 0.55) * dpr, 3 * dpr, 8.5 * dpr);
-        ctx.strokeStyle = heatColor(item.point, selected || hovered ? 0.95 : 0.55);
+        ctx.strokeStyle = heatColor(item.point, selected || hovered ? 0.95 : 0.55, light);
         ctx.lineWidth = (selected ? 2 : 1.1) * dpr;
         ctx.beginPath();
         ctx.arc(item.x, item.y, core + (4 + pulse * (selected ? 15 : 9)) * dpr, 0, 7);
         ctx.stroke();
         if (selected && state.zoom >= 3) {
           for (const ringR of [24, 42, 62]) {
-            ctx.strokeStyle = "rgba(250,204,21,0.34)";
+            ctx.strokeStyle = pal.ring;
             ctx.lineWidth = 1.1 * dpr;
             ctx.beginPath(); ctx.arc(item.x, item.y, ringR * dpr, 0, 7); ctx.stroke();
           }
-          ctx.strokeStyle = "rgba(250,204,21,0.75)";
+          ctx.strokeStyle = pal.crosshair;
           ctx.beginPath();
           ctx.moveTo(item.x - 74 * dpr, item.y); ctx.lineTo(item.x - 30 * dpr, item.y);
           ctx.moveTo(item.x + 30 * dpr, item.y); ctx.lineTo(item.x + 74 * dpr, item.y);
@@ -478,10 +538,10 @@
           ctx.moveTo(item.x, item.y + 30 * dpr); ctx.lineTo(item.x, item.y + 74 * dpr);
           ctx.stroke();
         }
-        ctx.fillStyle = selected ? "#ffffff" : heatColor(item.point, 0.98);
+        ctx.fillStyle = selected ? pal.markerCore : heatColor(item.point, 0.98, light);
         ctx.beginPath(); ctx.arc(item.x, item.y, selected ? core + 1.4 * dpr : core, 0, 7); ctx.fill();
         if (selected) {
-          ctx.strokeStyle = "rgba(255,255,255,0.95)";
+          ctx.strokeStyle = pal.markerOutline;
           ctx.lineWidth = 1.6 * dpr;
           ctx.beginPath(); ctx.arc(item.x, item.y, core + 5.5 * dpr, 0, 7); ctx.stroke();
         }
@@ -489,21 +549,21 @@
       state.projected = projected;
 
       labelCandidates.sort((a, b2) => a.priority - b2.priority);
-      drawLabels(labelCandidates, w, h);
+      drawLabels(labelCandidates, w, h, pal);
 
       if (globeFade > 0) {
         const shade = ctx.createRadialGradient(
           cx - radius * 0.55, cy - radius * 0.55, radius * 0.25, cx, cy, radius * 1.12);
-        shade.addColorStop(0, `rgba(255,255,255,${0.10 * globeFade})`);
-        shade.addColorStop(0.5, "rgba(255,255,255,0)");
-        shade.addColorStop(1, `rgba(0,0,0,${0.46 * globeFade})`);
+        shade.addColorStop(0, `${pal.shadeLight}${0.10 * globeFade})`);
+        shade.addColorStop(0.5, `${pal.shadeLight}0)`);
+        shade.addColorStop(1, `${pal.shadeDark}${(light ? 0.18 : 0.46) * globeFade})`);
         ctx.fillStyle = shade;
         ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
       }
       ctx.restore();
 
       if (state.zoom < 2.6) {
-        ctx.strokeStyle = "rgba(125,211,252,0.65)";
+        ctx.strokeStyle = pal.limb;
         ctx.lineWidth = Math.max(1, dpr);
         ctx.beginPath(); ctx.arc(cx, cy, radius, 0, 7); ctx.stroke();
       }
@@ -513,10 +573,10 @@
         const ng = rotate(unit(8.68, 9.08));
         if (ng[2] > 0.25) {
           const [x, y] = [cx + ng[0] * radius, cy - ng[1] * radius];
-          ctx.fillStyle = "rgba(250,204,21,0.95)";
+          ctx.fillStyle = pal.homeLabel;
           ctx.font = `600 ${clamp(radius / 26, 10, 15)}px ui-monospace, monospace`;
           ctx.fillText("NIGERIA · HOME BASE", x + 10, y - 8);
-          ctx.strokeStyle = "rgba(250,204,21,0.7)";
+          ctx.strokeStyle = pal.homeLine;
           ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 8, y - 6); ctx.stroke();
         }
       }
@@ -532,16 +592,16 @@
                                ctx.measureText(sub).width) + 22 * dpr;
         const boxX = clamp(selItem.x + 18 * dpr, 8, w - width - 8);
         const boxY = clamp(selItem.y - 58 * dpr, 8, h - 62 * dpr);
-        ctx.fillStyle = "rgba(4,12,22,0.92)";
-        ctx.strokeStyle = "rgba(250,204,21,0.65)";
+        ctx.fillStyle = pal.calloutBg;
+        ctx.strokeStyle = pal.calloutStroke;
         ctx.lineWidth = dpr;
         ctx.beginPath();
         ctx.roundRect(boxX, boxY, width, 50 * dpr, 10 * dpr);
         ctx.fill(); ctx.stroke();
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = pal.calloutTitle;
         ctx.fillText(label, boxX + 11 * dpr, boxY + 19 * dpr);
         ctx.font = `600 ${10.5 * dpr}px ui-monospace, monospace`;
-        ctx.fillStyle = "#facc15";
+        ctx.fillStyle = pal.calloutSub;
         ctx.fillText(sub.toUpperCase(), boxX + 11 * dpr, boxY + 38 * dpr);
       }
       updateHud();
@@ -751,6 +811,8 @@
       maybeLoadDeep();
     });
 
+    const onThemeChange = () => draw(performance.now());
+    window.addEventListener("catalyst-theme-change", onThemeChange);
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
@@ -784,11 +846,12 @@
         state.destroyed = true;
         cancelAnimationFrame(state.raf);
         observer.disconnect();
+        window.removeEventListener("catalyst-theme-change", onThemeChange);
       },
     };
   }
 
-  const api = { mount, heatColor, levelForZoom, zoomForPrecision, precisionText, MIN_ZOOM, MAX_ZOOM };
+  const api = { mount, heatColor, palette, isLightTheme, levelForZoom, zoomForPrecision, precisionText, MIN_ZOOM, MAX_ZOOM };
   if (typeof window !== "undefined") window.CatalystGlobe = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })();

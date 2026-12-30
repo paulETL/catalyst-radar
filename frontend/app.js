@@ -93,6 +93,38 @@ async function api(path, opts) {
   if (!r.ok) throw new Error(`API ${r.status}`);
   return r.json();
 }
+/* Dark/light theme: saved choice wins, else system preference (set pre-paint
+   in index.html). Toggle persists and notifies the globe. */
+(function initTheme(){
+  const KEY="catalyst-radar-theme";
+  const button=document.getElementById("theme-toggle");
+  const root=document.documentElement;
+  const meta=document.querySelector('meta[name="theme-color"]');
+  const stored=()=>{ try{ const v=localStorage.getItem(KEY);
+    return (v==="light"||v==="dark")?v:null; }catch(e){ return null; } };
+  function apply(theme, save){
+    root.dataset.theme=theme;
+    const dark=theme==="dark";
+    if(button){
+      button.setAttribute("aria-pressed", String(dark));
+      const label=dark?"Switch to light mode":"Switch to dark mode";
+      button.setAttribute("aria-label", label);
+      button.title=label;
+      const text=button.querySelector(".theme-toggle-label");
+      if(text) text.textContent=dark?"Light":"Dark";
+    }
+    if(meta) meta.setAttribute("content", dark?"#04070d":"#f4f7fb");
+    if(save){ try{ localStorage.setItem(KEY, theme); }catch(e){} }
+    window.dispatchEvent(new CustomEvent("catalyst-theme-change",{detail:{theme}}));
+  }
+  apply(root.dataset.theme==="light"?"light":"dark", false);
+  if(button) button.addEventListener("click",()=>{
+    apply(root.dataset.theme==="dark"?"light":"dark", true);
+  });
+  const media=window.matchMedia("(prefers-color-scheme: light)");
+  const onSystem=(e)=>{ if(!stored()) apply(e.matches?"light":"dark", false); };
+  if(media.addEventListener) media.addEventListener("change", onSystem);
+})();
 /* Header dropdown: all menu items live behind one clean button. */
 (function initMenu(){
   const button=document.getElementById("menu-button");
