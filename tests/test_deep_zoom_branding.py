@@ -69,7 +69,7 @@ def test_header_menu_is_accessible_dropdown():
     assert 'aria-expanded="false"' in index
     assert 'aria-controls="main-menu"' in index
     assert 'id="main-menu"' in index and "hidden" in index
-    for label in ("Globe", "Nigeria exposure", "World map", "Watchlists",
+    for label in ("Nigeria exposure", "World map", "Watchlists",
                   "How we judge"):
         assert label in index
     app = (FRONTEND / "app.js").read_text()

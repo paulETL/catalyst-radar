@@ -452,7 +452,7 @@ function signalListItem(e, i) {
 function globeHero(points, continents, heading = "The world, live. Nigeria in focus.", freshness = null) {
   const counts = Object.entries(continents || {}).sort((a,b)=>b[1]-a[1]);
   const top = [...points].sort((a,b)=>b.heat-a.heat);
-  return `<section class="globe-hero" aria-label="Worldwide event globe">
+  return `<section class="globe-hero" id="world-map" aria-label="World map">
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-overlay globe-copy">
       <p class="kicker hero-brand"><img src="logo.webp" alt="" width="34" height="34">
@@ -554,6 +554,26 @@ function mountGlobe(points){
     if(e) globeInstance.focusPoint(e);
   };
 }
+function continentSections(points) {
+  if (!points.length) return `<section class="empty" id="world-map-signals"><h2>No mapped signals yet</h2><p>Stories without a reliable location stay in the briefing but off the globe.</p></section>`;
+  const byContinent = {};
+  for (const e of points) (byContinent[e.continent] ||= []).push(e);
+  return `<section id="world-map-signals" aria-label="Mapped signals by continent">
+      <div class="briefing-head">
+        <p class="kicker">World map</p>
+        <h2 class="page-title">Where developments were reported</h2>
+        <p class="dek">Signals grouped by continent, hottest first. Open See more only for the region you want.</p>
+      </div>
+      ${Object.entries(byContinent).sort((a,b)=>b[1].length-a[1].length).map(([continent, items]) => `
+        <section>
+          <div class="section-head"><h2>${esc(continent)}</h2><p>${items.length} mapped ${items.length===1?"signal":"signals"} · hottest first</p></div>
+          ${seeMoreList({items: [...items].sort((a,b)=>b.heat-a.heat),
+                         renderItem: (e, i) => rankedStory(e, i + 1, "map_continent"), initial: 4,
+                         label: `${continent} signals`, section: "map_continent",
+                         continent})}
+        </section>`).join("")}
+    </section>`;
+}
 function searchDesk(){
   return `<section class="search-desk" aria-label="Search and filter the briefing">
     <form id="search-form">
@@ -588,8 +608,8 @@ function bindSearch(){
 }
 
 
-async function viewFeed() {
-  setNav("feed");
+async function viewFeed({focusMap = false} = {}) {
+  setNav("map");
   const q = searchState.q, cat = searchState.category, hours = searchState.hours;
   const params = new URLSearchParams({hours, limit: 60});
   if (q) params.set("q", q);
@@ -614,9 +634,10 @@ async function viewFeed() {
     if (!events.length) {
       app.innerHTML = globeHero(points, mapData.continents, undefined, data.freshness || mapData.freshness) + searchDesk() + `<section class="empty"><h2>Nothing matches yet</h2>
         <p>That does not mean nothing happened. Try a wider time period, a different subject, or a simpler search word.</p>
-        <p><button class="button-quiet" id="empty-clear">Clear search and filters</button></p></section>`;
-      mountGlobe(points); bindSearch();
+        <p><button class="button-quiet" id="empty-clear">Clear search and filters</button></p></section>` + continentSections(points);
+      mountGlobe(points); bindSeeMore(); bindSearch();
       document.getElementById("empty-clear").onclick = clearSearch;
+      if (focusMap) document.getElementById("world-map")?.scrollIntoView();
       return;
     }
     const [lead, ...rest] = events;
@@ -649,10 +670,11 @@ async function viewFeed() {
         ${seeMoreList({items: worldWatch, renderItem: (e) => storyBlock(e, "world_watch"), initial: 6,
                        listTag: "div", listClass: "more-grid",
                        label: "World Watch signals", section: "world_watch"})}
-      </section>` : ""}`;
+      </section>` : ""}` + continentSections(points);
     mountGlobe(points);
     bindSeeMore();
     bindSearch();
+    if (focusMap) document.getElementById("world-map")?.scrollIntoView();
   } catch {
     statusLine.textContent = "Live reporting could not be loaded. Showing clearly labelled examples only.";
     app.innerHTML = `<section class="error-box"><h2>Live briefing unavailable</h2>
@@ -662,7 +684,7 @@ async function viewFeed() {
 }
 
 async function viewEvent(id) {
-  setNav("feed");
+  setNav("map");
   loading("Opening the story", "Bringing together the reported facts, Nigeria consequence and publisher links.");
   let raw = DEMO.find((d) => d.id === id);
   if (!raw) {
@@ -775,39 +797,6 @@ async function viewImpact() {
   } catch {
     statusLine.textContent = "Nigeria exposure could not be loaded.";
     app.innerHTML = errorBox("Exposure page unavailable", "We could not reach the data service. Please try again shortly.");
-  }
-}
-
-async function viewMap() {
-  setNav("map");
-  loading("Opening the worldwide globe", "Loading mapped signals from every continent.");
-  statusLine.textContent = "Worldwide globe · Nigeria marked as home base.";
-  try {
-    const data = await api("/api/map?hours=168");
-    const points = (data.points || []).map(normalise);
-    showFreshness(data.freshness);
-    const byContinent = {};
-    for (const e of points) (byContinent[e.continent] ||= []).push(e);
-    app.innerHTML = globeHero(points, data.continents, "Every continent. Every major signal.", data.freshness) + `
-      <section class="briefing-head">
-        <p class="kicker">World map</p>
-        <h2 class="page-title">Where developments were reported</h2>
-        <p class="dek">Country borders and continents are drawn on the globe. Heat shows where serious, Nigeria-relevant or strongly corroborated developments are concentrated. Nigeria is highlighted as home base, not as the boundary of coverage.</p>
-      </section>
-      ${Object.entries(byContinent).sort((a,b)=>b[1].length-a[1].length).map(([continent, items]) => `
-        <section>
-          <div class="section-head"><h2>${esc(continent)}</h2><p>${items.length} mapped ${items.length===1?"signal":"signals"} · hottest first</p></div>
-          ${seeMoreList({items: [...items].sort((a,b)=>b.heat-a.heat),
-                         renderItem: (e, i) => rankedStory(e, i + 1, "map_continent"), initial: 4,
-                         label: `${continent} signals`, section: "map_continent",
-                         continent})}
-        </section>`).join("")}
-      ${points.length ? "" : `<section class="empty"><h2>No mapped signals yet</h2><p>Stories without a reliable location stay in the briefing but off the globe.</p></section>`}`;
-    mountGlobe(points);
-    bindSeeMore();
-  } catch {
-    statusLine.textContent = "Globe data could not be loaded.";
-    app.innerHTML = errorBox("Globe unavailable", "We could not load worldwide event locations.");
   }
 }
 
@@ -934,7 +923,7 @@ function route() {
   if (page === "event") return viewEvent(arg);
   if (page === "recent") return viewRecent();
   if (page === "impact") return viewImpact();
-  if (page === "map") return viewMap();
+  if (page === "map") return viewFeed({focusMap: true});
   if (page === "watchlists") return viewWatchlists();
   if (page === "methodology") return viewMethodology();
   return viewFeed();
