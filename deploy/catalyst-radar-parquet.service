@@ -1,0 +1,11 @@
+[Unit]
+Description=Catalyst Radar Parquet export
+After=network.target
+
+[Service]
+Type=oneshot
+User=catalyst
+WorkingDirectory=/opt/catalyst-radar/backend
+EnvironmentFile=/opt/catalyst-radar/.env
+ExecStart=/opt/catalyst-radar/.venv/bin/python -m app.parquet_export
+MemoryMax=400M

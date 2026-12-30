@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catalyst Radar — Nigeria-impact global event intelligence</title>
+<meta name="description" content="Know what is happening in the world, why it matters to Nigeria, and what to watch next.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="#/">◉ Catalyst Radar</a>
+  <nav>
+    <a href="#/">Live Radar</a>
+    <a href="#/impact">Nigeria Impact</a>
+    <a href="#/map">Map</a>
+    <a href="#/watchlists">Watchlist</a>
+    <a href="#/methodology">Methodology</a>
+    <a href="#/health">Data Health</a>
+  </nav>
+</header>
+<section class="hero">
+  <h1>What happened. Why it matters to Nigeria. What to watch next.</h1>
+  <form id="search-form">
+    <input id="search-input" type="search" placeholder="Search events, countries, oil, naira, flood…" aria-label="Search events">
+    <select id="category-filter" aria-label="Category">
+      <option value="">All categories</option>
+      <option>energy</option><option>economy</option><option>conflict</option>
+      <option>disaster</option><option>health</option><option>politics</option>
+      <option>transport</option><option>food</option><option>technology</option><option>world</option>
+    </select>
+    <select id="hours-filter" aria-label="Time window">
+      <option value="24">24 hours</option>
+      <option value="168" selected>7 days</option>
+      <option value="720">30 days</option>
+    </select>
+    <button type="submit">Search</button>
+  </form>
+  <p id="status-line" class="muted">Loading radar…</p>
+</section>
+<main id="app" aria-live="polite"></main>
+<footer>
+  <p>Catalyst Radar · Free automated sources: GDELT, USGS, NASA EONET · Scores are transparent rules, not predictions.
+  <a href="#/methodology">How scoring works</a></p>
+</footer>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

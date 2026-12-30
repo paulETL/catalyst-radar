@@ -1,0 +1,7 @@
+// API base URL. Local dev: FastAPI on :8000. Production: set to the public
+// API origin (e.g. https://api.catalystradar.com.ng) before deploying to
+// Cloudflare Pages. Empty string = same origin.
+window.CATALYST_API_BASE =
+  location.hostname === "localhost" || location.hostname === "127.0.0.1"
+    ? "http://127.0.0.1:8000"
+    : "";

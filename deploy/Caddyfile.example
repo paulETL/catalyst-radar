@@ -1,0 +1,6 @@
+# HTTPS reverse proxy for the API once a domain/subdomain exists.
+# Replace the hostname; Caddy provisions Let's Encrypt automatically.
+api.example.com {
+	reverse_proxy 127.0.0.1:8000
+	encode gzip
+}

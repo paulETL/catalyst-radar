@@ -1,0 +1,12 @@
+[Unit]
+Description=Catalyst Radar ingestion round
+After=network.target
+
+[Service]
+Type=oneshot
+User=catalyst
+WorkingDirectory=/opt/catalyst-radar/backend
+EnvironmentFile=/opt/catalyst-radar/.env
+ExecStart=/opt/catalyst-radar/.venv/bin/python -m app.ingest
+MemoryMax=400M
+CPUQuota=80%

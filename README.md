@@ -1,0 +1,123 @@
+# Catalyst Radar
+
+**Know what is happening in the world, why it matters to Nigeria, and what to watch next.**
+
+Catalyst Radar turns free global event feeds into structured signals: what
+happened, where, how severe, how confident we are, Nigeria impact, affected
+sectors, and what to watch next. It is built to run unfunded: a 1 CPU / 1GB
+Ubuntu server, Cloudflare Pages for the frontend, and Parquet files that can
+sync to Cloudflare R2 later. No ClickHouse, no paid database, no paid tiles,
+no manual posting.
+
+## What v1 does
+
+- **Live ranked feed** — ranked by severity + Nigeria impact + confidence,
+  decayed over 72 hours. Recency alone never tops the feed.
+- **Event detail** — summary, timeline, sources, confidence, affected
+  sectors, why it matters, what to watch next, related events.
+- **Nigeria Impact** — sector exposure (fuel/energy, FX, food, shipping,
+  security, weather, policy, travel) with calm/watch/elevated/critical status.
+- **Map** — lightweight canvas plot, no map tiles or API key.
+- **Search & filters** — keyword, category, time window.
+- **Watchlists** — keywords/categories/countries + minimum Nigeria impact,
+  with live matching-event preview (email digest is the next step).
+- **Data health & methodology** — ingestion runs per source, last success,
+  and the exact scoring rules. Scores are transparent, not predictions.
+
+## Data sources (all free, automated)
+
+| Source | Type | Cadence |
+|---|---|---|
+| GDELT 2.0 | Media-derived global events | 15-minute files |
+| USGS | Official earthquake feed (M4.5+, past day) | Polled each round |
+| NASA EONET | Official natural events | Polled each round |
+
+GDELT is filtered hard before storage: Nigeria-relevant events plus
+high-mention major/conflict events only. The server never stores the raw
+global firehose. If every source fails and the store is empty, clearly
+labelled demo seed events load so the product is never a blank page.
+
+## Architecture
+
+```
+GDELT / USGS / NASA EONET
+        │  (systemd timer, every 15 min; one source failing never blocks others)
+        ▼
+Ingestion ──► filter ──► dedupe/cluster ──► rule-based scoring
+        │                                      severity · confidence · Nigeria impact
+        ▼
+SQLite (operational store) ──► FastAPI ──► Cloudflare Pages frontend
+        │
+        └──► daily DuckDB export ──► partitioned Parquet (event_date/category)
+                                      └──► sync to Cloudflare R2 later
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions and limits.
+
+## Run locally
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+
+# Ingest once (live sources; falls back to labelled demo seed if all fail)
+cd backend && ../.venv/bin/python -m app.ingest && cd ..
+
+# API on http://127.0.0.1:8000  (docs at /docs)
+cd backend && ../.venv/bin/uvicorn app.main:app --port 8000
+
+# Frontend (separate terminal)
+cd frontend && python3 -m http.server 8080   # http://127.0.0.1:8080
+
+# Tests
+.venv/bin/python -m pytest tests/ -q
+
+# Parquet export
+cd backend && ../.venv/bin/python -m app.parquet_export
+```
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Liveness + event count |
+| `GET /api/feed?q=&category=&country=&min_impact=&hours=&sort=` | Ranked feed / filters |
+| `GET /api/search?q=` | Keyword search |
+| `GET /api/events/{id}` | Event detail + related |
+| `GET /api/nigeria-impact` | Sector status + top impact events |
+| `GET /api/map` | Map points |
+| `GET/POST/DELETE /api/watchlists` | Watchlists with matching preview |
+| `GET /api/data-health` | Ingestion runs, last success per source |
+| `GET /api/methodology` | Scoring rules, sources, limits |
+| `POST /api/ingest` | Manual ingestion (token header if configured) |
+| `POST /api/export-parquet` | Manual Parquet export (token header if configured) |
+
+## Deploy (free-first)
+
+1. Copy/clone this repo to `/opt/catalyst-radar` on the Ubuntu server.
+2. `sudo bash deploy/install.sh` — creates the `catalyst` user, venv,
+   systemd API service (1 worker, memory-capped), 15-minute ingestion timer,
+   daily Parquet timer, and runs a first ingestion.
+3. Edit `/opt/catalyst-radar/.env`: set a long random `CATALYST_INGEST_TOKEN`.
+4. Put HTTPS in front of `127.0.0.1:8000` (Caddy example in
+   `deploy/Caddyfile.example`, or Cloudflare Tunnel for a free hostname).
+5. Deploy `frontend/` to Cloudflare Pages; set `CATALYST_API_BASE` in
+   `frontend/config.js` to the public API origin, and restrict
+   `CATALYST_CORS_ORIGINS` to the Pages origin.
+6. Domain comes after the product is functional, per plan.
+
+## Resource budget (1 CPU / 1GB RAM / 25GB disk)
+
+- One uvicorn worker, systemd `MemoryMax=450M`; ingestion is a short-lived
+  oneshot (`MemoryMax=400M`), never resident alongside heavy jobs.
+- SQLite in WAL mode; no Kafka/Flink/Airflow/ClickHouse/Grafana resident.
+- Dependencies: FastAPI, uvicorn, httpx, DuckDB only.
+- Disk growth is bounded by GDELT filtering; Parquet export is compressed
+  and partitioned for later R2 sync and off-server backup.
+
+## Honest limits
+
+- GDELT reflects media reporting, not ground truth. Syndicated duplicates are
+  clustered, not counted as independent confirmation.
+- Scores prioritise attention; they do not forecast prices or outcomes.
+- One weak source is shown as low confidence, never as confirmed fact.
