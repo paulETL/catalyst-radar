@@ -3,17 +3,78 @@ const API = window.CATALYST_API_BASE || "";
 const app = document.getElementById("app");
 const statusLine = document.getElementById("status-line");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const ago = (iso) => {
-  const mins = Math.max(0, (Date.now() - new Date(iso)) / 60000);
-  if (mins < 60) return `${Math.round(mins)}m ago`;
-  if (mins < 1440) return `${Math.round(mins / 60)}h ago`;
-  return `${Math.round(mins / 1440)}d ago`;
-};
 
-// Labelled demo fallback so the page is never blank if the API is unreachable.
+document.getElementById("today-line").textContent =
+  new Intl.DateTimeFormat("en-NG", {weekday:"long", day:"numeric", month:"long", year:"numeric", timeZone:"Africa/Lagos"})
+    .format(new Date()) + " · Lagos briefing";
+
+function ago(iso) {
+  const mins = Math.max(0, (Date.now() - new Date(iso)) / 60000);
+  if (mins < 2) return "just now";
+  if (mins < 60) return `${Math.round(mins)} minutes ago`;
+  if (mins < 1440) { const h = Math.round(mins / 60); return `${h} hour${h === 1 ? "" : "s"} ago`; }
+  const d = Math.round(mins / 1440); return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+function fullDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d)) return "";
+  return new Intl.DateTimeFormat("en-NG", {day:"numeric", month:"long", year:"numeric",
+    hour:"numeric", minute:"2-digit", timeZone:"Africa/Lagos"}).format(d) + " WAT";
+}
+function scoreLabel(v) {
+  if (v >= 8.5) return "very high"; if (v >= 7) return "high";
+  if (v >= 5) return "moderate"; if (v >= 3) return "low"; return "very low";
+}
+function confidenceLabel(v) {
+  if (v >= 0.75) return "well supported"; if (v >= 0.5) return "partly supported";
+  return "early report";
+}
+const CATEGORY_LABELS = {energy:"Energy and fuel",economy:"Money and economy",conflict:"Security",
+  disaster:"Disaster and weather",health:"Health",politics:"Politics and government",
+  transport:"Transport and trade routes",food:"Food and farming",technology:"Technology",world:"World"};
+const SECTOR_LABELS = {fuel_energy:"fuel and electricity",fx_currency:"the naira and prices",
+  food_prices:"food prices",imports_shipping:"imports and shipping",security:"security",
+  weather_flooding:"weather and flooding",policy_government:"government and policy",
+  travel_diaspora:"travel and Nigerians abroad",health:"health and hospitals"};
+
+/* Normalise both the new API and any older payload into plain English. */
+function normalise(e) {
+  const headline = e.headline || e.title || "Development reported";
+  const location = e.location_label || e.region || e.country_label || e.country || "Location not specified";
+  const status = e.status_label || (e.is_demo ? "Demo example" : "Reported, not yet confirmed");
+  return {
+    ...e, headline, location,
+    categoryLabel: e.category_label || CATEGORY_LABELS[e.category] || "World",
+    summary: e.plain_summary || e.summary || "Details are still being gathered.",
+    why: e.why_nigeria || e.why_it_matters || "The effect on Nigeria is not clear yet.",
+    watch: e.watch_next_plain || e.watch_next || "Watch for stronger confirmation.",
+    unconfirmed: e.what_is_unconfirmed || "Details may change as more reporting comes in.",
+    status,
+    statusClass: status.startsWith("Officially") ? "status-official"
+      : status.startsWith("Widely") ? "status-wide" : "status-reported",
+    impactLabel: e.impact_label || scoreLabel(Number(e.nigeria_impact || 0)),
+    severityLabel: e.severity_label || scoreLabel(Number(e.severity || 0)),
+    confidenceText: e.confidence_label_plain || confidenceLabel(Number(e.confidence || 0)),
+    sectors: e.affected_sector_labels || (e.affected_sectors || []).map((s) => SECTOR_LABELS[s] || s.replaceAll("_", " ")),
+    publisher: e.source_label || (e.sources && e.sources[0] && (e.sources[0].publisher || e.sources[0].name)) || "Source",
+  };
+}
+
 const DEMO = [
-  {id:"demo1",title:"Demo: Oil terminal disruption reported in Libya",category:"energy",country:"Libya",occurred_at:new Date().toISOString(),severity:8,nigeria_impact:7.4,confidence:0.45,confidence_label:"low",source_count:1,why_it_matters:"Could affect crude supply, Brent price, Nigerian fuel import cost and FX pressure.",watch_next:"Brent price and pump price over 24-72h.",affected_sectors:["fuel_energy","fx_currency"],is_demo:true,summary:"Demo fallback — API unreachable.",sources:[],timeline:[]},
-  {id:"demo2",title:"Demo: Flooding reported in Lokoja after heavy rain",category:"disaster",country:"Nigeria",occurred_at:new Date().toISOString(),severity:7,nigeria_impact:8.5,confidence:0.5,confidence_label:"medium",source_count:2,why_it_matters:"Direct impact on homes, roads and food movement.",watch_next:"River levels and aid response.",affected_sectors:["weather_flooding","food_prices"],is_demo:true,summary:"Demo fallback — API unreachable.",sources:[],timeline:[]},
+  normalise({id:"demo1",headline:"Oil terminal disruption reported in Libya",category:"energy",
+    location_label:"Libya",occurred_at:new Date().toISOString(),severity:8,nigeria_impact:7.4,confidence:.45,
+    source_count:1,is_demo:true,status_label:"Demo example",
+    plain_summary:"Example story shown only because live reporting could not be loaded.",
+    why_nigeria:"A real disruption like this could affect crude supply, fuel import costs and pressure on the naira.",
+    watch_next_plain:"Watch fuel prices and any official Nigerian response.",
+    what_is_unconfirmed:"This is not a live report.",sources:[],timeline:[],affected_sectors:["fuel_energy"]}),
+  normalise({id:"demo2",headline:"Flooding reported in Lokoja after heavy rain",category:"disaster",
+    location_label:"Lokoja, Nigeria",occurred_at:new Date().toISOString(),severity:7,nigeria_impact:8.5,confidence:.5,
+    source_count:2,is_demo:true,status_label:"Demo example",
+    plain_summary:"Example story shown only because live reporting could not be loaded.",
+    why_nigeria:"Flooding there can affect homes, roads and food movement.",
+    watch_next_plain:"Watch river levels, displaced families and aid efforts.",
+    what_is_unconfirmed:"This is not a live report.",sources:[],timeline:[],affected_sectors:["weather_flooding"]}),
 ];
 
 async function api(path, opts) {
@@ -21,172 +82,456 @@ async function api(path, opts) {
   if (!r.ok) throw new Error(`API ${r.status}`);
   return r.json();
 }
-
-function card(e) {
-  return `<article class="card">
-    <span class="tag">${esc(e.category)}</span>${e.is_demo ? '<span class="demo">DEMO</span>' : ""}
-    <h3><a href="#/event/${esc(e.id)}">${esc(e.title)}</a></h3>
-    <p class="meta">${esc(e.country || e.region || "Global")} · ${ago(e.occurred_at)} · ${e.source_count} source(s)</p>
-    <div class="scores">
-      <span class="pill">Severity <b>${e.severity}/10</b></span>
-      <span class="pill">Nigeria impact <b>${e.nigeria_impact}/10</b></span>
-      <span class="pill">Confidence <b>${esc(e.confidence_label)}</b></span>
-    </div>
-    <p>${esc(e.why_it_matters)}</p>
+function setNav(page) {
+  document.querySelectorAll("[data-nav]").forEach((a) => {
+    if (a.dataset.nav === page) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+}
+function loading(title, text) {
+  app.innerHTML = `<section class="loading" aria-busy="true"><h2>${esc(title)}</h2><p>${esc(text)}</p>
+    <div class="skeleton mid"></div><div class="skeleton"></div><div class="skeleton short"></div></section>`;
+}
+function errorBox(title, text) {
+  return `<section class="error-box"><h2>${esc(title)}</h2><p>${esc(text)}</p>
+    <p><a href="#/">Return to the briefing</a> or try again in a few minutes.</p></section>`;
+}
+function assessment(e, compact = false) {
+  return `<dl class="assessment" aria-label="How Catalyst Radar judges this story">
+    <div><dt>Importance for Nigeria</dt><dd><span class="score">${Number(e.nigeria_impact).toFixed(1)}/10</span>
+      <span class="score-label">${esc(e.impactLabel)}</span>
+      ${compact ? "" : `<span class="meaning">How much this could matter for people, prices, safety or services in Nigeria.</span>`}</dd></div>
+    <div><dt>How serious</dt><dd><span class="score">${Number(e.severity).toFixed(1)}/10</span>
+      <span class="score-label">${esc(e.severityLabel)}</span>
+      ${compact ? "" : `<span class="meaning">How serious the event itself appears to be, wherever it happened.</span>`}</dd></div>
+    <div><dt>How well supported</dt><dd><span class="score-label">${esc(e.confidenceText)}</span>
+      ${compact ? "" : `<span class="meaning">How strong the reporting is so far. It is not a guarantee that every detail is correct.</span>`}</dd></div>
+  </dl>`;
+}
+function metaLine(e) {
+  return `<p class="story-meta"><span class="subject">${esc(e.categoryLabel)}</span> · ${esc(e.location)} · ${ago(e.occurred_at)}</p>`;
+}
+function statusSentence(e) {
+  return `<p class="status-line ${e.statusClass}">${esc(e.status)}.</p>`;
+}
+function leadStory(e) {
+  return `<article class="lead">
+    <p class="kicker">Lead signal</p>
+    ${metaLine(e)}
+    <h2><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h2>
+    <p class="standfirst">${esc(e.summary)}</p>
+    <p class="byline">Source: ${esc(e.publisher)} · First seen ${ago(e.first_seen_at || e.occurred_at)} · ${e.source_count || 1} source link${(e.source_count || 1) === 1 ? "" : "s"} grouped here</p>
+    ${statusSentence(e)}
+    <div class="why-box"><h3>Why Nigeria should care</h3><p>${esc(e.why)}</p></div>
+    ${assessment(e)}
+    <p><a href="#/event/${esc(e.id)}"><strong>Read the full briefing on this story</strong></a></p>
   </article>`;
+}
+function rankedStory(e, index) {
+  return `<li>
+    <div class="rank" aria-hidden="true">${index}</div>
+    <article>
+      ${metaLine(e)}
+      <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
+      <p>${esc(e.summary)}</p>
+      <p class="why"><strong>Why it matters:</strong> ${esc(e.why)}</p>
+      <p class="status-line ${e.statusClass}">${esc(e.status)}.</p>
+    </article>
+    <aside class="mini-assessment" aria-label="Assessment">
+      <p>Importance for Nigeria<br><b>${Number(e.nigeria_impact).toFixed(1)}/10 · ${esc(e.impactLabel)}</b></p>
+      <p>How serious<br><b>${Number(e.severity).toFixed(1)}/10 · ${esc(e.severityLabel)}</b></p>
+      <p>Support<br><b>${esc(e.confidenceText)}</b></p>
+    </aside>
+  </li>`;
+}
+function storyBlock(e) {
+  return `<article class="story">
+    ${metaLine(e)}
+    <h3><a href="#/event/${esc(e.id)}">${esc(e.headline)}</a></h3>
+    <p>${esc(e.summary)}</p>
+    <p><strong>Why it matters:</strong> ${esc(e.why)}</p>
+    <p class="status-line ${e.statusClass}">${esc(e.status)}.</p>
+    ${assessment(e, true)}
+  </article>`;
+}
+function exposureRail(sectors) {
+  if (!sectors || !sectors.length) {
+    return `<aside class="rail"><h2>Nigeria exposure</h2>
+      <p class="rail-intro">No clear sector pressure is showing in the current briefing.</p></aside>`;
+  }
+  const stateLabel = {critical:"Needs close attention",elevated:"Elevated",watch:"Watch",calm:"Calm"};
+  return `<aside class="rail" aria-label="Nigeria exposure by area">
+    <h2>Nigeria exposure</h2>
+    <p class="rail-intro">Where current developments could be felt first. This is a reading guide, not a forecast.</p>
+    <ul class="exposure">
+      ${sectors.slice(0, 8).map((s) => `<li>
+        <span class="sector">${esc(s.sector_label || SECTOR_LABELS[s.sector] || s.sector.replaceAll("_", " "))}
+          <span class="detail">${s.events} ${s.events === 1 ? "story" : "stories"} · strongest importance ${Number(s.max_impact).toFixed(1)}/10 (${scoreLabel(s.max_impact)})</span></span>
+        <span class="state state-${esc(s.status)}">${esc(s.status_label || stateLabel[s.status] || s.status)}</span>
+      </li>`).join("")}
+    </ul>
+    <p class="rail-note"><a href="#/impact">See the full Nigeria exposure page</a></p>
+  </aside>`;
+}
+function briefingSummary(events) {
+  if (!events.length) return "";
+  const [first, second, third] = events;
+  let text = `The story to read first is <strong>${esc(first.headline)}</strong>. ${esc(first.why)}`;
+  if (second) text += ` Also in the briefing: <strong>${esc(second.headline)}</strong>.`;
+  if (third) text += ` And <strong>${esc(third.headline)}</strong>.`;
+  return text;
 }
 
 async function viewFeed() {
+  setNav("feed");
   const q = document.getElementById("search-input").value.trim();
   const cat = document.getElementById("category-filter").value;
   const hours = document.getElementById("hours-filter").value;
   const params = new URLSearchParams({hours, limit: 60});
   if (q) params.set("q", q);
   if (cat) params.set("category", cat);
+  loading("Preparing your briefing", "Grouping duplicate reports and putting the most important developments first.");
+  statusLine.textContent = "Checking the latest reporting…";
   try {
-    const data = await api(`/api/feed?${params}`);
-    statusLine.textContent = `${data.count} events ranked by severity + Nigeria impact (not just recency).`;
-    app.innerHTML = data.events.length
-      ? `<div class="grid">${data.events.map(card).join("")}</div>`
-      : `<p class="muted">No events match yet. Ingestion runs every 15 minutes; try a wider window.</p>`;
+    const [data, impact] = await Promise.all([
+      api(`/api/feed?${params}`),
+      api(`/api/nigeria-impact?hours=${hours}`).catch(() => ({sectors: []})),
+    ]);
+    const events = data.events.map(normalise);
+    const filtered = q || cat;
+    statusLine.textContent = events.length
+      ? `${events.length} ${events.length === 1 ? "story" : "stories"} in this briefing, ordered by importance for Nigeria, seriousness and support.`
+      : "No stories match this search yet.";
+    if (!events.length) {
+      app.innerHTML = `<section class="empty"><h2>Nothing matches yet</h2>
+        <p>That does not mean nothing happened. Try a wider time period, a different subject, or a simpler search word.</p>
+        <p><button class="button-quiet" id="empty-clear">Clear search and filters</button></p></section>`;
+      document.getElementById("empty-clear").onclick = clearSearch;
+      return;
+    }
+    const [lead, ...rest] = events;
+    const ranked = rest.slice(0, 7);
+    const more = rest.slice(7);
+    app.innerHTML = `
+      <section class="briefing-head">
+        <p class="kicker">${filtered ? "Search results" : "Today's briefing"}</p>
+        <h1 class="page-title">${filtered ? "What we found" : "What Nigeria should know now"}</h1>
+        <p class="briefing-summary">${briefingSummary(events)}</p>
+        <p class="byline">Ordered by importance for Nigeria first. A story marked “reported, not yet confirmed” needs stronger confirmation before its details are treated as settled.</p>
+      </section>
+      <div class="front-grid">
+        <div>${leadStory(lead)}</div>
+        ${exposureRail(impact.sectors)}
+      </div>
+      ${ranked.length ? `<section>
+        <div class="section-head"><h2>Next in the briefing</h2><p>Ranked, not just newest first</p></div>
+        <ol class="ranked">${ranked.map((e, i) => rankedStory(e, i + 2)).join("")}</ol>
+      </section>` : ""}
+      ${more.length ? `<section>
+        <div class="section-head"><h2>More developments</h2><p>Still tracked, lower immediate importance</p></div>
+        <div class="more-grid">${more.map(storyBlock).join("")}</div>
+      </section>` : ""}`;
   } catch {
-    statusLine.textContent = "Live API unreachable — showing labelled demo events.";
-    app.innerHTML = `<div class="grid">${DEMO.map(card).join("")}</div>`;
+    statusLine.textContent = "Live reporting could not be loaded. Showing clearly labelled examples only.";
+    app.innerHTML = `<section class="error-box"><h2>Live briefing unavailable</h2>
+      <p>We could not reach the Catalyst Radar data service. The examples below show the layout only; they are not live news.</p></section>
+      <div class="more-grid">${DEMO.map(storyBlock).join("")}</div>`;
   }
 }
 
 async function viewEvent(id) {
-  let e = DEMO.find((d) => d.id === id);
-  if (!e) {
-    try { e = await api(`/api/events/${encodeURIComponent(id)}`); }
-    catch { app.innerHTML = `<p>Event not found. Not-found does not mean it did not happen.</p>`; return; }
+  setNav("feed");
+  loading("Opening the story", "Bringing together what is known, what is not confirmed, and the source links.");
+  let raw = DEMO.find((d) => d.id === id);
+  if (!raw) {
+    try { raw = await api(`/api/events/${encodeURIComponent(id)}`); }
+    catch {
+      statusLine.textContent = "That story could not be opened.";
+      app.innerHTML = errorBox("Story not found", "The link may be old, or the story may have been grouped into a newer briefing item. Not finding it here does not mean it did not happen.");
+      return;
+    }
   }
-  statusLine.textContent = "";
-  app.innerHTML = `<article class="card">
-    <span class="tag">${esc(e.category)}</span>${e.is_demo ? '<span class="demo">DEMO</span>' : ""}
-    <h2>${esc(e.title)}</h2>
-    <p class="meta">${esc(e.country || "Global")} · ${new Date(e.occurred_at).toUTCString()} · ${e.source_count} source(s)</p>
-    <div class="scores">
-      <span class="pill">Severity <b>${e.severity}/10</b></span>
-      <span class="pill">Nigeria impact <b>${e.nigeria_impact}/10</b></span>
-      <span class="pill">Confidence <b>${esc(e.confidence_label)} (${e.confidence})</b></span>
+  const e = normalise(raw);
+  statusLine.textContent = `${e.status}. Source: ${e.publisher}.`;
+  const sources = (raw.sources || []).map((s) => {
+    const name = s.publisher || s.name || "Source";
+    return `<li>${s.url ? `<a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(name)} — read the original report</a>` : esc(name)}
+      ${s.seen_at ? `<br><span class="byline">Picked up ${fullDate(s.seen_at)}</span>` : ""}</li>`;
+  }).join("");
+  const timeline = (raw.timeline || []).map((t) =>
+    `<li><time datetime="${esc(t.at)}">${fullDate(t.at)}</time><br>${esc(t.note)}</li>`).join("");
+  const related = (raw.related || []).map(normalise);
+  app.innerHTML = `<article class="article">
+    <p class="kicker">${esc(e.categoryLabel)} briefing</p>
+    ${metaLine(e)}
+    <h1>${esc(e.headline)}</h1>
+    <p class="standfirst">${esc(e.summary)}</p>
+    <p class="byline">Reported location: ${esc(e.location)} · Time picked up: ${fullDate(e.occurred_at)} · Main source: ${esc(e.publisher)}</p>
+    ${statusSentence(e)}
+    <p>${esc(raw.status_note || "Treat details as provisional until stronger confirmation arrives.")}</p>
+    ${assessment(e)}
+    <div class="know-grid">
+      <section class="know"><h2>What we know</h2><p>${esc(e.summary)}</p>
+        <p><strong>Where:</strong> ${esc(e.location)}.</p>
+        <p><strong>Areas that could feel it:</strong> ${esc(e.sectors.join(", ") || "not clear yet")}.</p></section>
+      <section class="know dont-know"><h2>What is not confirmed</h2><p>${esc(e.unconfirmed)}</p></section>
     </div>
-    <h3>What happened</h3><p>${esc(e.summary || "Developing signal; details are still being corroborated.")}</p>
-    <h3>Why it matters to Nigeria</h3><p>${esc(e.why_it_matters)}</p>
-    <h3>Affected sectors</h3><p>${(e.affected_sectors || []).map((s) => `<span class="tag">${esc(s.replaceAll("_", " "))}</span>`).join("") || "—"}</p>
-    <h3>What to watch next</h3><p>${esc(e.watch_next)}</p>
-    <h3>Timeline</h3><ul>${(e.timeline || []).map((t) => `<li>${esc(t.at)} — ${esc(t.note)}</li>`).join("") || "<li>First detection</li>"}</ul>
-    <h3>Sources</h3><ul>${(e.sources || []).map((s) => `<li>${s.url ? `<a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(s.name)}</a>` : esc(s.name)}</li>`).join("") || "<li>Demo seed</li>"}</ul>
-    ${(e.related || []).length ? `<h3>Related events</h3><div class="grid">${e.related.map(card).join("")}</div>` : ""}
+    <h2>Why Nigeria should care</h2><p>${esc(e.why)}</p>
+    <h2>What to watch next</h2><p>${esc(e.watch)}</p>
+    <h2>How this story developed</h2>
+    ${timeline ? `<ol class="timeline">${timeline}</ol>` : "<p>Only the first report has been picked up so far.</p>"}
+    <h2>Sources</h2>
+    ${sources ? `<ul class="source-list">${sources}</ul>` : "<p>No source link is available for this example.</p>"}
+    <p class="byline">Duplicate coded reports from the same article are grouped into this one story, so the briefing does not repeat the same news under different labels.</p>
+    ${related.length ? `<section class="related"><h2>Related developments</h2>
+      <div class="more-grid">${related.map(storyBlock).join("")}</div></section>` : ""}
   </article>`;
 }
 
 async function viewImpact() {
+  setNav("impact");
+  loading("Checking Nigeria exposure", "Looking at where current developments could be felt first.");
   try {
     const d = await api("/api/nigeria-impact?hours=168");
-    statusLine.textContent = "Nigeria exposure by sector, last 7 days.";
-    app.innerHTML = `<h2>Nigeria Impact</h2>
-      <div class="grid">${d.sectors.map((s) => `<article class="card">
-        <h3>${esc(s.sector.replaceAll("_", " "))}</h3>
-        <p class="status-${esc(s.status)}"><b>${esc(s.status.toUpperCase())}</b></p>
-        <p class="meta">${s.events} events · max impact ${s.max_impact}/10 · avg severity ${s.avg_severity}/10</p>
-      </article>`).join("") || '<p class="muted">No sector signals yet.</p>'}</div>
-      <h2>Top Nigeria-impact events</h2>
-      <div class="grid">${d.top_events.map(card).join("")}</div>`;
-  } catch { app.innerHTML = `<p class="muted">API unreachable.</p>`; }
+    const events = (d.top_events || []).map(normalise);
+    statusLine.textContent = "Nigeria exposure over the past 7 days.";
+    const stateLabel = {critical:"Needs close attention",elevated:"Elevated",watch:"Watch",calm:"Calm"};
+    const meaning = {critical:"A current story could matter a great deal here. Read it first.",
+      elevated:"There is a clear reason to keep watching this area.",
+      watch:"No immediate hit is clear, but the situation could change.",
+      calm:"Nothing in the current briefing points to immediate pressure here."};
+    app.innerHTML = `
+      <section class="briefing-head">
+        <p class="kicker">Nigeria exposure</p>
+        <h1 class="page-title">Where pressure could be felt first</h1>
+        <p class="dek">This page groups the past week’s stories by the part of Nigerian life they could affect: fuel, food, security, the naira, imports, health, weather, government and travel.</p>
+      </section>
+      ${d.sectors.length ? `<table class="exposure-table">
+        <thead><tr><th>Area</th><th>Current reading</th><th>What it means</th><th>Stories</th></tr></thead>
+        <tbody>${d.sectors.map((s) => `<tr>
+          <td class="sector-name">${esc(s.sector_label || SECTOR_LABELS[s.sector] || s.sector.replaceAll("_", " "))}</td>
+          <td><span class="state state-${esc(s.status)}">${esc(s.status_label || stateLabel[s.status])}</span><br>
+            Strongest importance ${Number(s.max_impact).toFixed(1)}/10 (${scoreLabel(s.max_impact)})</td>
+          <td>${esc(meaning[s.status] || "")}</td>
+          <td>${s.events}</td></tr>`).join("")}</tbody></table>`
+        : `<section class="empty"><h2>No clear exposure yet</h2><p>The current briefing does not point to pressure in a specific area.</p></section>`}
+      <section>
+        <div class="section-head"><h2>Stories driving this reading</h2><p>Highest importance for Nigeria first</p></div>
+        ${events.length ? `<ol class="ranked">${events.slice(0, 12).map((e, i) => rankedStory(e, i + 1)).join("")}</ol>`
+          : "<p>No stories are available yet.</p>"}
+      </section>`;
+  } catch {
+    statusLine.textContent = "Nigeria exposure could not be loaded.";
+    app.innerHTML = errorBox("Exposure page unavailable", "We could not reach the data service. Please try again shortly.");
+  }
 }
 
 async function viewMap() {
-  statusLine.textContent = "Event map — marker size = severity, colour = Nigeria impact. No paid tiles.";
-  app.innerHTML = `<h2>Map</h2><canvas id="map" width="1000" height="500"></canvas>
-    <p class="muted">Equirectangular plot. Click a feed card for detail; markers are approximate event locations.</p>
-    <div id="map-list"></div>`;
+  setNav("map");
+  statusLine.textContent = "Map of the past 7 days. Nigeria is marked for orientation.";
+  app.innerHTML = `
+    <section class="briefing-head">
+      <p class="kicker">Map</p>
+      <h1 class="page-title">Where developments were reported</h1>
+      <p class="dek">Each circle is one grouped story. Bigger circles are more serious. Red means high importance for Nigeria, amber means moderate, and blue means lower direct importance.</p>
+    </section>
+    <div class="map-wrap"><canvas id="map" width="1120" height="560" role="img"
+      aria-label="World map showing reported event locations"></canvas></div>
+    <div class="map-legend">
+      <span><span class="legend-dot" style="background:#9e1b1b"></span>High importance for Nigeria</span>
+      <span><span class="legend-dot" style="background:#c47b00"></span>Moderate importance</span>
+      <span><span class="legend-dot" style="background:#1d4e6b"></span>Lower direct importance</span>
+      <span><span class="legend-dot" style="background:#175c36"></span>Nigeria</span>
+    </div>
+    <div id="map-list"><p>Loading mapped stories…</p></div>`;
   let points = [];
-  try { points = (await api("/api/map?hours=168")).points; } catch { points = []; }
-  const ctx = document.getElementById("map").getContext("2d");
-  ctx.strokeStyle = "#24314d";
-  for (let lon = -180; lon <= 180; lon += 30) { const x = (lon + 180) / 360 * 1000; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 500); ctx.stroke(); }
-  for (let lat = -90; lat <= 90; lat += 30) { const y = (90 - lat) / 180 * 500; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1000, y); ctx.stroke(); }
-  // Nigeria marker for orientation (~9N, 8E)
-  ctx.fillStyle = "#3ecf8e"; ctx.beginPath(); ctx.arc((8 + 180) / 360 * 1000, (90 - 9) / 180 * 500, 5, 0, 7); ctx.fill();
-  ctx.fillText("Nigeria", (8 + 180) / 360 * 1000 + 8, (90 - 9) / 180 * 500);
-  for (const p of points) {
-    const x = (p.longitude + 180) / 360 * 1000, y = (90 - p.latitude) / 180 * 500;
-    ctx.fillStyle = p.nigeria_impact >= 7 ? "#ff6b6b" : p.nigeria_impact >= 4 ? "#f5b942" : "#7aa2f7";
-    ctx.beginPath(); ctx.arc(x, y, 2 + p.severity, 0, 7); ctx.fill();
+  try { points = (await api("/api/map?hours=168")).points.map(normalise); }
+  catch { document.getElementById("map-list").innerHTML = errorBox("Map data unavailable", "We could not load event locations."); }
+  const canvas = document.getElementById("map");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#efe8d6"; ctx.fillRect(0, 0, 1120, 560);
+  ctx.strokeStyle = "#cfc3a6"; ctx.lineWidth = 1;
+  ctx.fillStyle = "#6b6252"; ctx.font = "13px Georgia";
+  for (let lon = -180; lon <= 180; lon += 30) {
+    const x = (lon + 180) / 360 * 1120;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 560); ctx.stroke();
   }
-  document.getElementById("map-list").innerHTML =
-    `<p class="muted">${points.length} mapped events.</p>` +
-    points.slice(0, 20).map((p) => `<p><a href="#/event/${esc(p.id)}">${esc(p.title)}</a> <span class="meta">impact ${p.nigeria_impact}/10</span></p>`).join("");
+  for (let lat = -60; lat <= 60; lat += 30) {
+    const y = (90 - lat) / 180 * 560;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1120, y); ctx.stroke();
+  }
+  ctx.strokeStyle = "#191510"; ctx.beginPath();
+  ctx.moveTo(0, 280); ctx.lineTo(1120, 280); ctx.stroke();
+  ctx.fillText("Equator", 12, 272);
+  const nx = (8 + 180) / 360 * 1120, ny = (90 - 9) / 180 * 560;
+  ctx.fillStyle = "#175c36"; ctx.beginPath(); ctx.arc(nx, ny, 7, 0, 7); ctx.fill();
+  ctx.font = "bold 16px Georgia"; ctx.fillText("Nigeria", nx + 11, ny + 5);
+  for (const p of points) {
+    if (p.latitude == null || p.longitude == null) continue;
+    const x = (Number(p.longitude) + 180) / 360 * 1120;
+    const y = (90 - Number(p.latitude)) / 180 * 560;
+    ctx.fillStyle = p.nigeria_impact >= 7 ? "#9e1b1b" : p.nigeria_impact >= 4.5 ? "#c47b00" : "#1d4e6b";
+    ctx.globalAlpha = .82;
+    ctx.beginPath(); ctx.arc(x, y, 4 + Number(p.severity || 0) * .75, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  const list = document.getElementById("map-list");
+  if (list && points.length) {
+    list.innerHTML = `<div class="section-head"><h2>Mapped stories</h2><p>${points.length} grouped ${points.length === 1 ? "story" : "stories"}</p></div>
+      <ol class="ranked">${points.slice(0, 15).map((e, i) => rankedStory(e, i + 1)).join("")}</ol>`;
+  } else if (list) {
+    list.innerHTML = `<section class="empty"><h2>No mapped stories yet</h2><p>Stories without a reliable location are kept in the briefing but left off the map.</p></section>`;
+  }
 }
 
 async function viewWatchlists() {
-  statusLine.textContent = "Follow keywords, categories or countries. Digest preview updates from live events.";
-  app.innerHTML = `<h2>Watchlists</h2>
-    <form id="wl-form" class="card wl-form">
-      <label>Name</label><input name="name" required placeholder="Fuel and FX watch">
-      <label>Email for digest (optional for now)</label><input name="email" type="email" placeholder="you@example.com">
-      <label>Keywords (comma separated)</label><input name="keywords" placeholder="oil, naira, flood">
-      <label>Categories (comma separated)</label><input name="categories" placeholder="energy, economy">
-      <label>Countries (comma separated)</label><input name="countries" placeholder="Nigeria, Libya">
-      <label>Minimum Nigeria impact</label><input name="min_impact" type="number" min="0" max="10" step="0.5" value="6">
-      <p><button type="submit">Create watchlist</button></p>
-    </form><div id="wl-list"></div>`;
+  setNav("watchlists");
+  statusLine.textContent = "Watchlists show which current stories match what you care about.";
+  app.innerHTML = `
+    <section class="briefing-head">
+      <p class="kicker">Watchlists</p>
+      <h1 class="page-title">Follow what matters to you</h1>
+      <p class="dek">Create a watch for subjects such as fuel, flooding, the naira or a place. Catalyst Radar will show matching stories from the current briefing.</p>
+    </section>
+    <form id="wl-form" class="form-panel">
+      <h2>Create a watchlist</h2>
+      <label for="wl-name">Name</label>
+      <input id="wl-name" name="name" required placeholder="Fuel and naira watch">
+      <label for="wl-email">Email for a future digest (optional)</label>
+      <input id="wl-email" name="email" type="email" placeholder="you@example.com">
+      <p class="form-help">Email delivery is not switched on yet. For now, matches appear on this page.</p>
+      <label for="wl-keywords">Words to watch</label>
+      <input id="wl-keywords" name="keywords" placeholder="oil, naira, flood">
+      <p class="form-help">Separate words with commas.</p>
+      <label for="wl-categories">Subjects</label>
+      <input id="wl-categories" name="categories" placeholder="energy, economy, health">
+      <label for="wl-countries">Places</label>
+      <input id="wl-countries" name="countries" placeholder="Nigeria, Libya, Kaduna">
+      <label for="wl-impact">Only show stories with Nigeria importance at least</label>
+      <select id="wl-impact" name="min_impact">
+        <option value="0">Any importance</option>
+        <option value="4.5">Moderate or higher (4.5/10)</option>
+        <option value="7" selected>High or higher (7/10)</option>
+        <option value="8.5">Very high only (8.5/10)</option>
+      </select>
+      <p><button class="button-primary" type="submit">Create watchlist</button></p>
+      <p id="wl-message" role="status"></p>
+    </form>
+    <div id="wl-list"><p>Loading your watchlists…</p></div>`;
   const render = async () => {
+    const list = document.getElementById("wl-list");
     try {
       const d = await api("/api/watchlists");
-      document.getElementById("wl-list").innerHTML = d.watchlists.map((w) => `<article class="card">
-        <h3>${esc(w.name)}</h3>
-        <p class="meta">Keywords: ${esc(w.keywords.join(", ") || "any")} · Categories: ${esc(w.categories.join(", ") || "any")} · Min impact ${w.min_impact}</p>
-        <p>${w.matching_events.length} matching events now.</p>
-        <div class="grid">${w.matching_events.slice(0, 6).map(card).join("")}</div>
-        <button data-del="${w.id}">Delete</button></article>`).join("") || '<p class="muted">No watchlists yet.</p>';
-      document.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
-        await api(`/api/watchlists/${b.dataset.del}`, {method: "DELETE"}); render();
+      if (!d.watchlists.length) {
+        list.innerHTML = `<section class="empty"><h2>No watchlists yet</h2><p>Create one above and matching stories will appear here.</p></section>`;
+        return;
+      }
+      list.innerHTML = d.watchlists.map((w) => {
+        const matches = (w.matching_events || []).map(normalise);
+        return `<section class="watchlist">
+          <h3>${esc(w.name)}</h3>
+          <p class="byline">Watching: ${esc(w.keywords.join(", ") || "any words")} · Subjects: ${esc(w.categories.join(", ") || "any")} · Places: ${esc(w.countries.join(", ") || "anywhere")} · Nigeria importance at least ${w.min_impact}/10</p>
+          <p><strong>${matches.length}</strong> matching ${matches.length === 1 ? "story" : "stories"} in the current briefing.</p>
+          ${matches.length ? `<div class="more-grid">${matches.slice(0, 6).map(storyBlock).join("")}</div>`
+            : "<p>Nothing matches right now. That can change as new reporting arrives.</p>"}
+          <p><button class="button-quiet" data-del="${w.id}">Delete this watchlist</button></p>
+        </section>`;
+      }).join("");
+      list.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+        await api(`/api/watchlists/${b.dataset.del}`, {method:"DELETE"}); render();
       });
-    } catch { document.getElementById("wl-list").innerHTML = '<p class="muted">API unreachable — watchlists need the backend.</p>'; }
+    } catch {
+      list.innerHTML = errorBox("Watchlists unavailable", "Watchlists need the Catalyst Radar data service, which could not be reached.");
+    }
   };
   document.getElementById("wl-form").onsubmit = async (ev) => {
     ev.preventDefault();
     const f = new FormData(ev.target);
     const split = (k) => String(f.get(k) || "").split(",").map((s) => s.trim()).filter(Boolean);
-    await api("/api/watchlists", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({name: f.get("name"), email: f.get("email"), keywords: split("keywords"),
-        categories: split("categories"), countries: split("countries"),
-        min_impact: Number(f.get("min_impact"))})});
-    ev.target.reset(); render();
+    const message = document.getElementById("wl-message");
+    try {
+      await api("/api/watchlists", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({name:f.get("name"), email:f.get("email"), keywords:split("keywords"),
+          categories:split("categories"), countries:split("countries"),
+          min_impact:Number(f.get("min_impact"))})});
+      ev.target.reset();
+      message.textContent = "Watchlist created. Matching stories are below.";
+      render();
+    } catch { message.textContent = "The watchlist could not be created. Please try again."; }
   };
   render();
 }
 
 async function viewMethodology() {
-  statusLine.textContent = "";
+  setNav("methodology");
+  statusLine.textContent = "How Catalyst Radar decides what to show first.";
+  loading("How we judge", "Loading the plain-English explanation.");
   try {
     const d = await api("/api/methodology");
-    app.innerHTML = `<h2>Methodology</h2><article class="card">
-      ${Object.entries(d.scores).filter(([k]) => k !== "limits").map(([k, v]) => `<h3>${esc(k.replaceAll("_", " "))}</h3><p>${esc(v)}</p>`).join("")}
-      <h3>Sources</h3><ul>${d.sources.map((s) => `<li><b>${esc(s.name)}</b> — ${esc(s.type)} (${esc(s.cost)})</li>`).join("")}</ul>
-      <h3>Storage</h3><p>${esc(d.storage)}</p>
-      <h3>Limits</h3><ul>${d.scores.limits.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
-    </article>`;
-  } catch { app.innerHTML = `<p class="muted">API unreachable.</p>`; }
+    const titles = {severity:"How serious is it?",confidence:"How well supported is it?",
+      nigeria_impact:"How much could it matter to Nigeria?",ranking:"Why is this story first?",
+      deduplication:"Why is the same story not repeated?"};
+    app.innerHTML = `
+      <section class="briefing-head">
+        <p class="kicker">How we judge</p>
+        <h1 class="page-title">No black box. No pretending.</h1>
+        <p class="dek">Catalyst Radar groups duplicate reports, separates reported from confirmed, and explains every score in ordinary language.</p>
+      </section>
+      <div class="method-grid">
+        ${Object.entries(d.scores).filter(([k]) => k !== "limits").map(([k, v]) => `
+          <section class="method-item"><h3>${esc(titles[k] || k.replaceAll("_", " "))}</h3><p>${esc(v)}</p></section>`).join("")}
+        <section class="method-item"><h3>Where stories come from</h3>
+          <ul>${d.sources.map((s) => `<li><strong>${esc(s.name)}</strong> — ${esc(s.type)}</li>`).join("")}</ul>
+          <p>News-derived stories are labelled as reported until stronger confirmation arrives. Official earthquake and natural-event feeds are labelled as officially recorded.</p></section>
+      </div>
+      <section class="note-box"><h3>Important limits</h3>
+        <ul>${(d.scores.limits || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+        <p>${esc(d.storage || "")}</p></section>`;
+  } catch {
+    app.innerHTML = errorBox("Explanation unavailable", "We could not load the methodology from the data service.");
+  }
 }
 
 async function viewHealth() {
-  statusLine.textContent = "";
+  setNav("health");
+  statusLine.textContent = "Checking whether the briefing data is fresh.";
+  loading("Data health", "Checking the latest successful update from each source.");
   try {
     const d = await api("/api/data-health");
-    app.innerHTML = `<h2>Data Health</h2><article class="card">
-      <p><b>${d.events_total}</b> events stored (${d.demo_events} demo).</p>
-      <h3>Last successful ingestion by source</h3>
-      <ul>${Object.entries(d.last_success_by_source).map(([k, v]) => `<li>${esc(k)} — ${esc(v)}</li>`).join("") || "<li>None yet</li>"}</ul>
-      <h3>Recent runs</h3>
-      <table><tr><th>Source</th><th>Status</th><th>Fetched</th><th>New</th><th>Finished</th><th>Error</th></tr>
-      ${d.recent_runs.map((r) => `<tr><td>${esc(r.source)}</td><td>${esc(r.status)}</td><td>${r.fetched}</td><td>${r.stored}</td><td>${esc(r.finished_at || "")}</td><td>${esc(r.error || "")}</td></tr>`).join("")}
-      </table></article>`;
-  } catch { app.innerHTML = `<p class="muted">API unreachable.</p>`; }
+    const sourceNames = {"GDELT":"News reporting feed","USGS":"USGS earthquake feed","NASA EONET":"NASA natural-events feed"};
+    app.innerHTML = `
+      <section class="briefing-head">
+        <p class="kicker">Data health</p>
+        <h1 class="page-title">Is the briefing fresh?</h1>
+        <p class="dek">${d.events_total} grouped stories are stored. ${d.demo_events ? `${d.demo_events} are demo examples.` : "No demo stories are in the live briefing."}</p>
+      </section>
+      <h2>Latest successful update</h2>
+      ${Object.keys(d.last_success_by_source || {}).length ? `<table class="health-table">
+        <thead><tr><th>Source</th><th>Last successful check</th><th>Freshness</th></tr></thead>
+        <tbody>${Object.entries(d.last_success_by_source).map(([k, v]) => `<tr>
+          <td>${esc(sourceNames[k] || k)}</td><td>${fullDate(v)}</td><td>${ago(v)}</td></tr>`).join("")}</tbody></table>`
+        : `<section class="empty"><h2>No successful update yet</h2><p>The first ingestion has not completed.</p></section>`}
+      <h2>Recent checks</h2>
+      <table class="health-table">
+        <thead><tr><th>Source</th><th>Result</th><th>Stories found</th><th>New stories</th><th>Finished</th></tr></thead>
+        <tbody>${(d.recent_runs || []).map((r) => `<tr>
+          <td>${esc(sourceNames[r.source] || r.source)}</td>
+          <td class="${r.status === "ok" ? "ok" : "failed"}">${r.status === "ok" ? "Worked" : "Failed"}</td>
+          <td>${r.fetched}</td><td>${r.stored}</td><td>${r.finished_at ? fullDate(r.finished_at) : "Still running"}</td>
+        </tr>`).join("")}</tbody></table>
+      <p class="byline">One source failing does not stop the others. Duplicate reports from the same article are grouped before they reach the briefing.</p>`;
+  } catch {
+    app.innerHTML = errorBox("Data health unavailable", "We could not reach the data service to check freshness.");
+  }
 }
 
+function clearSearch() {
+  document.getElementById("search-input").value = "";
+  document.getElementById("category-filter").value = "";
+  document.getElementById("hours-filter").value = "168";
+  if ((location.hash || "#/") !== "#/") location.hash = "#/"; else viewFeed();
+}
 function route() {
   const hash = location.hash || "#/";
   const [, page, arg] = hash.split("/");
@@ -202,5 +547,6 @@ document.getElementById("search-form").addEventListener("submit", (e) => {
   e.preventDefault();
   if ((location.hash || "#/") !== "#/") location.hash = "#/"; else viewFeed();
 });
+document.getElementById("clear-search").addEventListener("click", clearSearch);
 window.addEventListener("hashchange", route);
 route();

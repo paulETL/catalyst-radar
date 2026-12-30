@@ -68,11 +68,11 @@ def data_health():
 def methodology():
     return {"scores": METHODOLOGY,
             "sources": [
-                {"name": "GDELT", "type": "media-derived events, 15-minute files", "cost": "free"},
-                {"name": "USGS", "type": "official earthquake feed", "cost": "free"},
-                {"name": "NASA EONET", "type": "official natural events", "cost": "free"},
+                {"name": "News reporting feed", "type": "news stories checked every 15 minutes; grouped by article so duplicates do not repeat", "cost": "free"},
+                {"name": "USGS", "type": "official earthquake monitoring", "cost": "free"},
+                {"name": "NASA EONET", "type": "official natural-event tracking", "cost": "free"},
             ],
-            "storage": "SQLite operational store + partitioned Parquet lake (R2-ready). No paid database."}
+            "storage": "Stories are stored on the small Catalyst Radar server, with compressed history files prepared for free object storage. No paid database is used."}
 
 @app.post("/api/watchlists", status_code=201)
 def create_watchlist(body: WatchlistIn):

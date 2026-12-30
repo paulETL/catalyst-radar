@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv, io, zipfile
 from datetime import datetime, timezone
 import httpx
+from .presentation import clean_location, country_name, headline_from_url, publisher_name
 from .scoring import categorize, score_event, rank_score
 
 UA = {"User-Agent": "CatalystRadar/1.0 (Nigeria-impact event radar; contact via site)"}
@@ -32,8 +33,10 @@ def parse_usgs(payload: dict) -> list[dict]:
         mag = p.get("mag") or 0
         when = datetime.fromtimestamp((p.get("time") or 0) / 1000, tz=timezone.utc).isoformat(timespec="seconds")
         place = p.get("place", "unknown location")
-        ev = {"title": f"M{mag:.1f} earthquake — {place}", "summary": p.get("title", ""),
-              "category": "disaster", "country": place.split(",")[-1].strip(), "region": place,
+        location = clean_location(place, place.split(",")[-1].strip())
+        ev = {"title": f"Magnitude {mag:.1f} earthquake near {location}",
+              "summary": f"USGS recorded a magnitude {mag:.1f} earthquake near {location}. Damage and casualties, if any, are not shown by this feed.",
+              "category": "disaster", "country": country_name(place.split(",")[-1].strip()) or place.split(",")[-1].strip(), "region": location,
               "latitude": coords[1], "longitude": coords[0], "occurred_at": when,
               "source": "USGS", "url": p.get("url", ""), "mentions": 1}
         out.append(_finalise(ev, magnitude=float(mag), official_source=True))
@@ -66,9 +69,11 @@ def parse_eonet(payload: dict) -> list[dict]:
             coords = coords[0]
         when = (g.get("date") or datetime.now(timezone.utc).isoformat()).replace("Z", "+00:00")
         title = e.get("title", "Natural event")
-        ev = {"title": title, "summary": e.get("description") or cats[0].get("title", ""),
+        kind = (cats[0].get("title") or "natural event").lower()
+        ev = {"title": title,
+              "summary": e.get("description") or f"NASA is tracking this {kind} event. Local damage and casualties are not shown by this feed.",
               "category": EONET_CATEGORY.get(cat_id, categorize(title)),
-              "country": "", "region": "", "latitude": coords[1] if len(coords) > 1 else None,
+              "country": "", "region": title.split(",")[-1].strip() if "," in title else "", "latitude": coords[1] if len(coords) > 1 else None,
               "longitude": coords[0] if coords else None, "occurred_at": when,
               "source": "NASA EONET", "url": (e.get("sources") or [{}])[0].get("url", ""), "mentions": 1}
         out.append(_finalise(ev, official_source=True))
@@ -104,13 +109,36 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
         except ValueError:
             continue
         country = row[G["geo_country"]] or row[G["actor1_country"]]
-        nigeria = country.upper() in {"NI", "NG", "NGA"} or "nigeria" in row[G["geo_name"]].lower()
+        geo = row[G["geo_name"]].strip()
+        slug = headline_from_url(row[G["url"]]).lower()
+        nigeria_terms = ("nigeria", "nigerian", "lagos", "abuja", "kaduna", "kano",
+                         "ibadan", "enugu", "port harcourt", "naira", "boko haram")
+        # A bare "Nigeria" geocode on a foreign article with no Nigerian
+        # subject is usually a mention, not a Nigerian event. Require a
+        # specific place, a Nigerian subject, or a Nigerian publisher.
+        specific_place = bool(geo) and geo.lower() not in {"nigeria", "nigeria (general)"}
+        nigerian_publisher = publisher_name(row[G["url"]]) in {
+            "Premium Times", "Punch", "Vanguard", "ThisDay", "TheCable",
+            "Daily Post", "Sahara Reporters", "Channels TV"}
+        nigeria = (country.upper() in {"NI", "NG", "NGA"} or "nigeria" in geo.lower()) and (
+            specific_place or nigerian_publisher or any(t in slug for t in nigeria_terms))
         major = mentions >= 25 and goldstein <= -4
         if not nigeria and not (mentions >= min_mentions and major):
             continue
         verb = EVENT_VERB.get(row[G["event_code"]][:2], "event")
-        place = row[G["geo_name"]] or country or "unknown location"
-        title = f"{verb.capitalize()} reported in {place}"
+        place = clean_location(row[G["geo_name"]], country)
+        country_label = country_name(country)
+        slug_headline = headline_from_url(row[G["url"]])
+        plain_verb = {"fight": "Fighting reported", "assault": "Attack reported",
+                      "force posture": "Security build-up reported",
+                      "mass violence": "Mass violence reported",
+                      "statement": "Official statement reported",
+                      "appeal": "Public appeal reported",
+                      "investigation": "Investigation reported",
+                      "protest": "Protest reported", "threat": "Threat reported",
+                      "coercion": "Pressure or coercion reported"}.get(
+                          verb, "Development reported")
+        title = slug_headline or f"{plain_verb} in {place}"
         added = row[G["date_added"]]
         try:
             when = datetime.strptime(added, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
@@ -119,8 +147,11 @@ def parse_gdelt_tsv(text: str, *, min_mentions: int = 3, limit: int = 300) -> li
         def _f(v):
             try: return float(v)
             except (TypeError, ValueError): return None
-        ev = {"title": title, "summary": f"GDELT event code {row[G['event_code']]}, tone {row[G['tone']]}, {mentions} mentions.",
-              "category": categorize(f"{title} {verb}"), "country": country, "region": place,
+        publisher = publisher_name(row[G["url"]], "News reporting")
+        summary = (f"{publisher} reports: {title[0].lower() + title[1:]}. "
+                   "Details are provisional until stronger confirmation arrives.")
+        ev = {"title": title, "summary": summary,
+              "category": categorize(f"{title} {verb}"), "country": country_label or country, "region": place,
               "latitude": _f(row[G["lat"]]), "longitude": _f(row[G["lon"]]),
               "occurred_at": when, "source": "GDELT", "url": row[G["url"]], "mentions": mentions}
         verb_category = {
@@ -155,14 +186,14 @@ FETCHERS = {"GDELT": fetch_gdelt, "USGS": fetch_usgs, "NASA EONET": fetch_eonet}
 def seed_events() -> list[dict]:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     raw = [
-        ("Demo: Oil terminal disruption reported in Libya", "energy", "Libya", 32.9, 13.2,
-         "Illustrative seed event shown only when live sources are unavailable."),
-        ("Demo: Naira moves after central bank liquidity operation", "economy", "Nigeria", 9.08, 8.68,
-         "Illustrative seed event. Replace with live ingestion."),
-        ("Demo: Flooding reported in Lokoja after heavy rain", "disaster", "Nigeria", 7.8, 6.74,
-         "Illustrative seed event. Replace with live ingestion."),
-        ("Demo: Wheat export corridor talks stall", "food", "Ukraine", 48.38, 31.17,
-         "Illustrative seed event. Replace with live ingestion."),
+        ("Oil terminal disruption reported in Libya", "energy", "Libya", 32.9, 13.2,
+         "Example event shown only when live reporting cannot be loaded."),
+        ("Naira moves after central bank liquidity operation", "economy", "Nigeria", 9.08, 8.68,
+         "Example event shown only when live reporting cannot be loaded."),
+        ("Flooding reported in Lokoja after heavy rain", "disaster", "Nigeria", 7.8, 6.74,
+         "Example event shown only when live reporting cannot be loaded."),
+        ("Wheat export corridor talks stall", "food", "Ukraine", 48.38, 31.17,
+         "Example event shown only when live reporting cannot be loaded."),
     ]
     out = []
     for title, cat, country, lat, lon, summary in raw:

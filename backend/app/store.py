@@ -2,6 +2,7 @@ from __future__ import annotations
 import hashlib, json, re, sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from .presentation import SECTOR_LABELS, merge_presented, present_event, story_identity
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -39,13 +40,21 @@ STOP = {"the","a","an","in","on","of","to","and","for","with","at","by","from","
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-def cluster_key(title: str, category: str, country: str, occurred_at: str) -> str:
-    tokens = [t for t in re.findall(r"[a-z0-9]+", title.lower()) if t not in STOP and len(t) > 2]
-    bucket = occurred_at[:13]  # hour bucket; widened below to 6h
+def cluster_key(title: str, category: str, country: str, occurred_at: str, url: str = "", region: str = "") -> str:
+    """One story = one cluster. Same article URL wins over coded verbs, so
+    fight/assault/force-posture rows from one report merge into one event."""
+    if url:
+        identity = story_identity({"title": title, "url": url, "region": region,
+                                   "country": country, "occurred_at": occurred_at})
+        raw = f"{identity}|{occurred_at[:10]}"
+        return hashlib.sha256(raw.encode()).hexdigest()[:24]
+    tokens = [t for t in re.findall(r"[a-z0-9]+", title.lower())
+              if t not in STOP and len(t) > 2
+              and t not in {"fight", "assault", "posture", "force", "violence"}]
     try:
         hour = int(occurred_at[11:13]); bucket = f"{occurred_at[:10]}T{hour//6*6:02d}"
     except Exception:
-        pass
+        bucket = occurred_at[:13]
     raw = "|".join([" ".join(sorted(set(tokens))[:8]), category, country.upper(), bucket])
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
@@ -62,8 +71,22 @@ class Store:
 
     def upsert_event(self, ev: dict) -> bool:
         """Insert or merge into an existing cluster. Returns True if new."""
-        key = cluster_key(ev["title"], ev["category"], ev.get("country", ""), ev["occurred_at"])
+        key = cluster_key(ev["title"], ev["category"], ev.get("country", ""), ev["occurred_at"], ev.get("url", ""), ev.get("region", ""))
         row = self.conn.execute("SELECT * FROM events WHERE cluster_key=?", (key,)).fetchone()
+        if row is None:
+            # Same readable story without/with a different link still merges.
+            for cand in self.conn.execute(
+                    "SELECT * FROM events WHERE title=? AND category=? ORDER BY rank_score DESC LIMIT 20",
+                    (ev["title"], ev["category"])):
+                if str(cand["occurred_at"])[:10] == str(ev["occurred_at"])[:10]:
+                    row = cand; key = cand["cluster_key"]; break
+        if row is None and ev.get("url"):
+            # Older rows were keyed by coded title; merge into the same article.
+            for cand in self.conn.execute(
+                    "SELECT * FROM events WHERE sources_json LIKE ? ORDER BY rank_score DESC LIMIT 20",
+                    (f"%{ev['url']}%",)):
+                if story_identity(self._raw(cand)) == story_identity(ev):
+                    row = cand; key = cand["cluster_key"]; break
         ts = now_iso()
         src = {"name": ev["source"], "url": ev.get("url", ""), "seen_at": ts}
         if row is None:
@@ -78,77 +101,110 @@ class Store:
                  ev["severity"], ev["confidence"], ev["confidence_label"], ev["nigeria_impact"], ev.get("rank_score", 0),
                  1, ev.get("mentions", 1), json.dumps([src]), json.dumps(ev.get("affected_sectors", [])),
                  ev.get("why_it_matters", ""), ev.get("watch_next", ""),
-                 json.dumps([{"at": ts, "note": f"First detected via {ev['source']}"}]),
+                 json.dumps([{"at": ts, "note": "First picked up from news reporting" if ev["source"] == "GDELT" else f"First recorded by {ev['source']}"}]),
                  1 if ev.get("is_demo") else 0))
             self.conn.commit(); return True
         sources = json.loads(row["sources_json"])
         if not any(s["url"] == src["url"] and src["url"] for s in sources):
             sources.append(src)
         timeline = json.loads(row["timeline_json"])
-        timeline.append({"at": ts, "note": f"Update via {ev['source']}"})
+        note = ("Another related news signal was grouped into this story"
+                if ev["source"] == "GDELT" else f"Update recorded by {ev['source']}")
+        if not timeline or timeline[-1].get("note") != note:
+            timeline.append({"at": ts, "note": note})
         new_conf = min(0.98, row["confidence"] + 0.05)
         label = "high" if new_conf >= 0.75 else "medium" if new_conf >= 0.5 else "low"
+        # Prefer the readable headline/summary and a specific category.
+        title = ev["title"] if len(ev["title"]) >= len(row["title"]) else row["title"]
+        summary = ev.get("summary", "") or row["summary"]
+        category = ev["category"] if row["category"] in ("world", "politics") else row["category"]
+        sectors = sorted(set(json.loads(row["sectors_json"])) | set(ev.get("affected_sectors", [])))
         self.conn.execute(
-            """UPDATE events SET last_seen_at=?, source_count=?, mentions=mentions+?,
-               severity=MAX(severity,?), nigeria_impact=MAX(nigeria_impact,?),
-               confidence=?, confidence_label=?, sources_json=?, timeline_json=?
+            """UPDATE events SET title=?, summary=?, category=?, last_seen_at=?, source_count=?,
+               mentions=mentions+?, severity=MAX(severity,?), nigeria_impact=MAX(nigeria_impact,?),
+               rank_score=MAX(rank_score,?), confidence=?, confidence_label=?,
+               sources_json=?, sectors_json=?, timeline_json=?
                WHERE cluster_key=?""",
-            (ts, len(sources), ev.get("mentions", 1), ev["severity"], ev["nigeria_impact"],
+            (title, summary, category, ts, len(sources), ev.get("mentions", 1),
+             ev["severity"], ev["nigeria_impact"], ev.get("rank_score", 0),
              round(new_conf, 2), label,
-             json.dumps(sources[-20:]), json.dumps(timeline[-30:]), key))
+             json.dumps(sources[-20:]), json.dumps(sectors), json.dumps(timeline[-30:]), key))
         self.conn.commit(); return False
 
     def query_events(self, *, q="", category="", country="", min_impact=0.0,
                      min_severity=0.0, hours=168, limit=50, offset=0, sort="rank") -> list[dict]:
         where, args = ["occurred_at >= datetime('now', ?)"], [f"-{int(hours)} hours"]
-        if q:
-            where.append("(title LIKE ? OR summary LIKE ? OR country LIKE ?)")
-            args += [f"%{q}%"] * 3
         if category: where.append("category=?"); args.append(category)
-        if country: where.append("country LIKE ?"); args.append(f"%{country}%")
         if min_impact: where.append("nigeria_impact>=?"); args.append(min_impact)
         if min_severity: where.append("severity>=?"); args.append(min_severity)
         order = {"rank": "rank_score DESC", "impact": "nigeria_impact DESC, severity DESC",
                  "recent": "occurred_at DESC", "severity": "severity DESC"}.get(sort, "rank_score DESC")
+        # Fetch extra rows: duplicates merge at read time and search matches
+        # the plain-English headline, which old coded titles do not contain.
+        fetch = max(limit + offset, 50) * 4
         rows = self.conn.execute(
-            f"SELECT * FROM events WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?",
-            (*args, limit, offset)).fetchall()
-        return [self._row(r) for r in rows]
+            f"SELECT * FROM events WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?",
+            (*args, fetch)).fetchall()
+        events = merge_presented([self._raw(r) for r in rows])
+        if q:
+            needle = q.lower()
+            events = [e for e in events if needle in " ".join([
+                e["headline"], e["plain_summary"], e["location_label"],
+                e["country_label"], e["category_label"],
+                " ".join(e["affected_sector_labels"])]).lower()]
+        if country:
+            needle = country.lower()
+            events = [e for e in events if needle in e["country_label"].lower()
+                      or needle in e["location_label"].lower()]
+        return events[offset:offset + limit]
 
     def get_event(self, eid: str) -> dict | None:
         r = self.conn.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
         if not r: return None
-        ev = self._row(r)
-        ev["related"] = [self._row(x) for x in self.conn.execute(
-            "SELECT * FROM events WHERE category=? AND id!=? ORDER BY rank_score DESC LIMIT 5",
-            (ev["category"], eid)).fetchall()]
+        identity = story_identity(self._raw(r))
+        siblings = [self._raw(x) for x in self.conn.execute(
+            "SELECT * FROM events WHERE occurred_at >= datetime(?, '-2 days') "
+            "AND occurred_at <= datetime(?, '+2 days') ORDER BY rank_score DESC LIMIT 200",
+            (r["occurred_at"], r["occurred_at"]))]
+        same = [x for x in siblings if story_identity(x) == identity] or [self._raw(r)]
+        ev = merge_presented(same)[0]
+        related = [x for x in siblings
+                   if x["category"] == ev["category"] and story_identity(x) != identity]
+        ev["related"] = merge_presented(related)[:5]
         return ev
 
     def map_points(self, hours=168, min_impact=0.0) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT id,title,category,country,latitude,longitude,severity,nigeria_impact,occurred_at
-               FROM events WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+            """SELECT * FROM events WHERE latitude IS NOT NULL AND longitude IS NOT NULL
                AND occurred_at >= datetime('now', ?) AND nigeria_impact>=?
-               ORDER BY rank_score DESC LIMIT 500""", (f"-{int(hours)} hours", min_impact)).fetchall()
-        return [dict(r) for r in rows]
+               ORDER BY rank_score DESC LIMIT 1000""", (f"-{int(hours)} hours", min_impact)).fetchall()
+        points = []
+        for e in merge_presented([self._raw(r) for r in rows])[:500]:
+            points.append({k: e.get(k) for k in (
+                "id", "headline", "title", "category", "category_label", "country_label",
+                "location_label", "latitude", "longitude", "severity", "severity_label",
+                "nigeria_impact", "impact_label", "occurred_at", "status_label")})
+        return points
 
     def impact_summary(self, hours=168) -> dict:
+        events = self.query_events(hours=hours, sort="impact", limit=500)
         sectors = {}
-        for r in self.conn.execute(
-                "SELECT sectors_json, nigeria_impact, severity FROM events WHERE occurred_at>=datetime('now',?)",
-                (f"-{int(hours)} hours",)):
-            for s in json.loads(r["sectors_json"]):
-                cur = sectors.setdefault(s, {"sector": s, "events": 0, "max_impact": 0.0, "avg_severity": 0.0})
-                cur["events"] += 1; cur["max_impact"] = max(cur["max_impact"], r["nigeria_impact"])
-                cur["avg_severity"] += r["severity"]
+        for e in events:  # merged events only: one story counts once
+            for s in e["affected_sectors"]:
+                cur = sectors.setdefault(s, {"sector": s, "sector_label": SECTOR_LABELS.get(s, s.replace("_", " ")),
+                                             "events": 0, "max_impact": 0.0, "avg_severity": 0.0})
+                cur["events"] += 1; cur["max_impact"] = max(cur["max_impact"], e["nigeria_impact"])
+                cur["avg_severity"] += e["severity"]
         out = []
         for cur in sectors.values():
             cur["avg_severity"] = round(cur["avg_severity"] / cur["events"], 1)
             cur["status"] = ("critical" if cur["max_impact"] >= 8.5 else "elevated" if cur["max_impact"] >= 7
                              else "watch" if cur["max_impact"] >= 5 else "calm")
+            cur["status_label"] = {"critical": "Needs close attention", "elevated": "Elevated",
+                                   "watch": "Watch", "calm": "Calm"}[cur["status"]]
             out.append(cur)
         return {"window_hours": hours, "sectors": sorted(out, key=lambda x: -x["max_impact"]),
-                "top_events": self.query_events(hours=hours, sort="impact", limit=20)}
+                "top_events": events[:20]}
 
     def record_run(self, source, status, fetched=0, stored=0, error="", started=None):
         self.conn.execute(
@@ -185,10 +241,10 @@ class Store:
         # Matching current events = the digest preview.
         evs = self.query_events(hours=168, min_impact=d["min_impact"], limit=100)
         def match(e):
-            text = f"{e['title']} {e['summary']}".lower()
+            text = f"{e['headline']} {e['plain_summary']} {e['location_label']} {e['country_label']}".lower()
             return (not d["keywords"] or any(k.lower() in text for k in d["keywords"])) and \
                    (not d["categories"] or e["category"] in d["categories"]) and \
-                   (not d["countries"] or any(c.lower() in e["country"].lower() for c in d["countries"]))
+                   (not d["countries"] or any(c.lower() in e["country_label"].lower() or c.lower() in e["location_label"].lower() for c in d["countries"]))
         d["matching_events"] = [e for e in evs if match(e)][:20]
         return d
 
@@ -201,7 +257,7 @@ class Store:
         self.conn.commit(); return cur.rowcount > 0
 
     @staticmethod
-    def _row(r: sqlite3.Row) -> dict:
+    def _raw(r: sqlite3.Row) -> dict:
         d = dict(r)
         d["sources"] = json.loads(d.pop("sources_json"))
         d["affected_sectors"] = json.loads(d.pop("sectors_json"))
@@ -209,3 +265,7 @@ class Store:
         d.pop("cluster_key", None)
         d["is_demo"] = bool(d["is_demo"])
         return d
+
+    @classmethod
+    def _row(cls, r: sqlite3.Row) -> dict:
+        return present_event(cls._raw(r))

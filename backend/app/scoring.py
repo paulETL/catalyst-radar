@@ -7,15 +7,15 @@ from __future__ import annotations
 import re
 
 CATEGORIES: dict[str, list[str]] = {
-    "energy": ["oil", "gas", "fuel", "petrol", "diesel", "pipeline", "refinery", "opec", "crude", "lng", "electricity", "power grid", "blackout"],
+    "energy": ["oil", "gas", "fuel", "petrol", "diesel", "pipeline", "refinery", "opec", "crude", "lng", "electricity", "power grid", "blackout", "power outage", "power supply"],
     "economy": ["naira", "inflation", "interest rate", "central bank", "currency", "forex", "fx", "debt", "tariff", "trade", "sanction", "recession", "gdp", "market crash"],
     "conflict": ["attack", "airstrike", "missile", "war", "troops", "militant", "terror", "bomb", "killed", "hostage", "insurgent", "bandit", "kidnap"],
     "disaster": ["earthquake", "flood", "wildfire", "volcano", "tsunami", "landslide", "drought", "storm", "hurricane", "cyclone", "explosion", "collapse"],
-    "health": ["outbreak", "virus", "epidemic", "cholera", "ebola", "disease", "vaccine", "hospital"],
+    "health": ["outbreak", "virus", "epidemic", "cholera", "ebola", "disease", "vaccine", "hospital", "fever", "mortality", "maternal", "lassa", "deaths"],
     "politics": ["election", "president", "parliament", "coup", "protest", "strike", "government", "policy", "court", "minister"],
-    "transport": ["port", "shipping", "airport", "flight", "rail", "train", "road closure", "vessel", "canal", "blockade"],
-    "food": ["food", "wheat", "rice", "maize", "fertiliser", "fertilizer", "harvest", "famine", "grain"],
-    "technology": ["cyber", "hack", "outage", "internet", "satellite", "ai ", "semiconductor", "chip"],
+    "transport": ["port", "shipping", "airport", "flight", "rail", "train", "road closure", "vessel", "canal", "blockade", "runway", "pilots", "plane crash", "aircraft"],
+    "food": ["food", "wheat", "rice", "maize", "fertiliser", "fertilizer", "harvest", "famine", "grain", "agro-tech", "agriculture", "farmers"],
+    "technology": ["cyber", "hack", "internet outage", "satellite", "semiconductor", "chip"],
 }
 
 NIGERIA_TERMS = ["nigeria", "nigerian", "lagos", "abuja", "naira", "dangote", "nnpc", "cbn", "port harcourt", "kano", "ibadan", "kaduna", "enugu", "niger delta"]
@@ -34,7 +34,8 @@ SECTORS: dict[str, list[str]] = {
     "security": ["attack", "assault", "fight", "mass violence", "threat", "coercion", "militant", "terror", "kidnap", "bandit", "insurgent", "bomb", "troops"],
     "weather_flooding": ["flood", "storm", "rain", "drought", "wildfire", "heatwave"],
     "policy_government": ["election", "government", "policy", "protest", "strike", "court", "minister", "president"],
-    "travel_diaspora": ["airport", "flight", "visa", "border", "evacuat"],
+    "travel_diaspora": ["airport", "flight", "visa", "evacuat"],
+    "health": ["fever", "mortality", "maternal", "outbreak", "cholera", "ebola", "disease", "hospital", "vaccine"],
 }
 
 def _hits(text: str, terms: list[str]) -> int:
@@ -99,26 +100,32 @@ def score_event(*, title: str, summary: str = "", category: str = "world",
     }
 
 def _why(category: str, impact: float, sectors: list[str], country: str) -> str:
-    sector_txt = ", ".join(s.replace("_", " ") for s in sectors[:3]) or "regional stability"
+    labels = {"fuel_energy":"fuel and electricity","fx_currency":"the naira and prices",
+              "food_prices":"food prices","imports_shipping":"imports and shipping",
+              "security":"security","weather_flooding":"weather and flooding",
+              "policy_government":"government and policy","travel_diaspora":"travel and Nigerians abroad","health":"health and hospitals"}
+    sector_txt = ", ".join(labels.get(s, s.replace("_", " ")) for s in sectors[:3]) or "daily life and public services"
+    if impact >= 8.5:
+        return f"This is close to home. It could affect {sector_txt} in Nigeria, so it is worth following closely."
     if impact >= 7:
-        return f"Direct or strong transmission to Nigeria via {sector_txt}. Treat as a live watch item."
+        return f"Nigeria could feel this through {sector_txt}. The effect depends on whether the situation grows or settles."
     if impact >= 4:
-        return f"Could reach Nigeria through {sector_txt} if it escalates or persists."
-    return f"Limited direct Nigeria exposure for now; monitored for escalation in {sector_txt}."
+        return f"There is no direct hit to Nigeria yet, but {sector_txt} could be affected if this escalates or lasts."
+    return "No direct effect on Nigeria is clear yet. It is on the radar in case it begins to matter here."
 
 def _watch_next(category: str, sectors: list[str]) -> str:
     table = {
-        "energy": "Brent price, Nigerian pump price and FX pressure over the next 24-72 hours.",
-        "economy": "Naira rate, CBN response and import-cost pass-through.",
-        "conflict": "Casualty confirmation, official statements and spillover to neighbouring states.",
-        "disaster": "Casualty/damage updates, aid response and secondary hazards.",
-        "health": "Case counts, spread to new regions and official guidance.",
-        "politics": "Official decisions, market reaction and protest/strike escalation.",
-        "transport": "Route reopening, freight rates and Nigerian port congestion.",
-        "food": "Commodity prices and Nigerian food inflation signals.",
-        "technology": "Service restoration and whether Nigerian users/providers are affected.",
+        "energy": "Watch fuel prices, supply news and any official Nigerian response over the next few days.",
+        "economy": "Watch the naira, prices in markets and any statement from the Central Bank or government.",
+        "conflict": "Watch for official confirmation, casualty figures that can be verified, and whether violence spreads to nearby communities.",
+        "disaster": "Watch for confirmed damage, people displaced, aid efforts and any second hazard such as flooding or aftershocks.",
+        "health": "Watch confirmed case numbers, where the illness spreads next, and guidance from health officials.",
+        "politics": "Watch what officials decide, whether protests or strikes grow, and how markets and the public react.",
+        "transport": "Watch whether routes reopen, freight costs change, and Nigerian ports or airports feel delays.",
+        "food": "Watch food prices, harvest news and whether imports become harder or more expensive.",
+        "technology": "Watch whether services are restored and whether Nigerian users or providers are affected.",
     }
-    return table.get(category, "Source confirmation, escalation signals and any Nigeria-specific follow-up.")
+    return table.get(category, "Watch for stronger confirmation, new official information and any clear effect on Nigeria.")
 
 def rank_score(severity: float, nigeria_impact: float, confidence: float, age_hours: float) -> float:
     """Feed ranking: importance first, recency as decay, not the other way round."""
@@ -126,13 +133,13 @@ def rank_score(severity: float, nigeria_impact: float, confidence: float, age_ho
     return round((severity * 0.45 + nigeria_impact * 0.45 + confidence * 1.0) * recency, 3)
 
 METHODOLOGY = {
-    "severity": "0-10. Base 3 + severe-language signals + category weight; earthquake magnitude and GDELT Goldstein conflict score map in directly; mention volume adds up to +2.",
-    "confidence": "0-1. Rises with independent source count and mention volume; official feeds (USGS, NASA EONET) start high. One weak source is never shown as confirmed.",
-    "nigeria_impact": "0-10. Nigeria-named events start at 6+. Unnamed global events score through transmission channels: oil/gas, food commodities, shipping routes, dollar/rates, tariffs and sanctions.",
-    "ranking": "Feed ranks by severity + Nigeria impact + confidence, decayed over 72 hours. Recency alone never tops the feed.",
-    "deduplication": "Events are clustered by normalised title tokens + category + country + 6-hour bucket. Cluster members merge into one card with a source count and timeline.",
+    "severity": "How serious the event itself appears to be, from very low to very high. It considers the type of event, words indicating deaths or major damage, earthquake strength where relevant, and how widely it is being reported.",
+    "confidence": "How well supported the report is so far. Official monitoring feeds start higher. More independent reporting raises it. A single news report is shown as reported, not confirmed.",
+    "nigeria_impact": "How much the event could matter for people, prices, safety or services in Nigeria. Events in Nigeria score highest. Events abroad score through clear links such as oil and fuel, food imports, shipping routes, the dollar and interest rates, tariffs and sanctions.",
+    "ranking": "The briefing puts the most serious and Nigeria-relevant developments first, then lets older items fade over three days. The newest item does not automatically come first.",
+    "deduplication": "Several coded rows from the same article or story are grouped into one briefing item, with all source links and updates kept together.",
     "limits": [
-        "GDELT reflects media reporting, not ground truth; duplicate and syndicated stories are clustered, not counted as independent confirmation.",
+        "News-derived events reflect reporting, not ground truth. Duplicate and syndicated stories are grouped, not counted as independent confirmation.",
         "Scores are transparent rules, not predictions. They prioritise attention; they do not forecast prices or outcomes.",
         "Not-found or low-confidence does not mean an event did not happen.",
     ],

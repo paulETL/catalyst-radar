@@ -34,7 +34,7 @@ def test_gdelt_filter_keeps_nigeria_and_major_drops_noise():
     ])
     evs = parse_gdelt_tsv(text)
     assert len(evs) == 2
-    assert any(e["country"] == "NI" for e in evs)
+    assert any(e["country"] == "Nigeria" for e in evs)
 
 def test_store_dedupe_cluster_merge(tmp_path):
     store = Store(tmp_path / "t.db")

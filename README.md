@@ -11,10 +11,12 @@ no manual posting.
 
 ## What v1 does
 
-- **Live ranked feed** — ranked by severity + Nigeria impact + confidence,
-  decayed over 72 hours. Recency alone never tops the feed.
-- **Event detail** — summary, timeline, sources, confidence, affected
-  sectors, why it matters, what to watch next, related events.
+- **Editorial briefing** — masthead, lead signal, ranked briefing list and
+  Nigeria exposure rail. Ordered by importance for Nigeria, seriousness and
+  support, decayed over 72 hours. Recency alone never tops the briefing.
+- **Story detail** — plain-English summary, what we know, what is not
+  confirmed, why Nigeria should care, what to watch next, timeline and
+  publisher source links. Reported is never dressed up as confirmed.
 - **Nigeria Impact** — sector exposure (fuel/energy, FX, food, shipping,
   security, weather, policy, travel) with calm/watch/elevated/critical status.
 - **Map** — lightweight canvas plot, no map tiles or API key.
@@ -32,9 +34,11 @@ no manual posting.
 | USGS | Official earthquake feed (M4.5+, past day) | Polled each round |
 | NASA EONET | Official natural events | Polled each round |
 
-GDELT is filtered hard before storage: Nigeria-relevant events plus
+News events are filtered hard before storage: Nigeria-relevant stories plus
 high-mention major/conflict events only. The server never stores the raw
-global firehose. If every source fails and the store is empty, clearly
+global firehose. Several coded rows from the same article are grouped into
+one story with a readable headline taken from the article link, so the
+briefing never repeats one report as fight / assault / force posture. If every source fails and the store is empty, clearly
 labelled demo seed events load so the product is never a blank page.
 
 ## Architecture
@@ -117,7 +121,7 @@ cd backend && ../.venv/bin/python -m app.parquet_export
 
 ## Honest limits
 
-- GDELT reflects media reporting, not ground truth. Syndicated duplicates are
-  clustered, not counted as independent confirmation.
+- News-derived stories reflect reporting, not ground truth. Duplicate and
+  syndicated stories are grouped, not counted as independent confirmation.
 - Scores prioritise attention; they do not forecast prices or outcomes.
 - One weak source is shown as low confidence, never as confirmed fact.

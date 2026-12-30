@@ -20,29 +20,40 @@
      decision for the 1GB box — the raw firehose is never stored.
 
 2. **Curation** (`backend/app/store.py`, `scoring.py`)
-   - Deduplication/clustering by normalised title tokens + category +
-     country + 6-hour bucket. Cluster members merge into one card with a
-     source count, source list and timeline.
+   - Deduplication/clustering by story identity: the same article URL is
+     one story even when the feed codes it as fight, assault and force
+     posture. Read-time merging in `presentation.py` also collapses older
+     duplicate rows already in the database, so deployed data is fixed
+     without a migration.
    - Transparent rule-based scoring: severity, confidence, Nigeria impact
      (direct + transmission channels: oil/gas, food commodities, shipping,
      dollar/rates, tariffs/sanctions). Rules are published via
      `/api/methodology`. No paid AI, no black box.
 
-3. **Serving** (`backend/app/main.py`)
+3. **Presentation** (`backend/app/presentation.py`)
+   - Plain-English layer between stored rows and the reader: readable
+     headlines derived from article URL slugs, cleaned locations and country
+     names, publisher attribution, reported-vs-confirmed status, human score
+     labels (very high / high / moderate…), what is unconfirmed, and why
+     Nigeria should care. No event codes, tone or country codes reach the UI.
+
+4. **Serving** (`backend/app/main.py`)
    - FastAPI, one uvicorn worker, SQLite (WAL) operational store.
    - Feed ranking = severity + Nigeria impact + confidence, 72-hour decay.
 
-4. **Lake** (`backend/app/parquet_export.py`)
+5. **Lake** (`backend/app/parquet_export.py`)
    - Daily DuckDB export to Parquet partitioned by `event_date/category`.
    - Same layout syncs to Cloudflare R2 (S3-compatible, free tier) for
      off-server backup and heavier analytical scans off-box.
 
-5. **Frontend** (`frontend/`)
-   - Dependency-free static app for Cloudflare Pages: feed, event detail,
-     Nigeria Impact, canvas map (no tiles/key), search/filters, watchlists,
-     methodology, data health. Labelled demo fallback if the API is down.
+6. **Frontend** (`frontend/`)
+   - Dependency-free editorial briefing (newsroom masthead, lead signal,
+     ranked briefing list, Nigeria exposure rail) for the server or
+     Cloudflare Pages: briefing, story detail, Nigeria exposure, canvas map
+     (no tiles/key), search/filters, watchlists, methodology, data health.
+     Labelled demo fallback if the API is down.
 
-6. **Scheduling** (`deploy/`)
+7. **Scheduling** (`deploy/`)
    - systemd timer every 15 minutes for ingestion, daily Parquet timer.
    - No Airflow/Dagster resident; orchestration is deliberately boring
      until volume justifies more. Memory caps per unit protect the 1GB box.
