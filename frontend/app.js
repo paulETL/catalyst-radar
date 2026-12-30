@@ -124,7 +124,7 @@ function setNav(page) {
 }
 function loading(title, text) {
   app.innerHTML = `<section class="loading" aria-busy="true">
-    <img class="loading-logo" src="logo.svg" alt="" width="72" height="72">
+    <img class="loading-logo" src="logo.webp" alt="" width="72" height="72">
     <h2>${esc(title)}</h2><p>${esc(text)}</p>
     <div class="skeleton mid"></div><div class="skeleton"></div><div class="skeleton short"></div></section>`;
 }
@@ -154,7 +154,7 @@ function reportingLine(e) {
 function imageFigure(e, variant = "card", eager = false) {
   const label = `${e.categoryLabel} · ${e.location}`;
   const fallback = `<div class="report-image-fallback" aria-hidden="true">
-      <img src="logo.svg" alt="" width="54" height="54">
+      <img src="logo.webp" alt="" width="54" height="54">
       <span class="fallback-kicker">Catalyst Radar signal</span>
       <strong>${esc(label)}</strong>
       <span class="fallback-rings"></span>
@@ -284,7 +284,7 @@ function globeHero(points, continents, heading = "The world, live. Nigeria in fo
   return `<section class="globe-hero" aria-label="Worldwide event globe">
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-overlay globe-copy">
-      <p class="kicker hero-brand"><img src="logo.svg" alt="" width="34" height="34">
+      <p class="kicker hero-brand"><img src="logo.webp" alt="" width="34" height="34">
         <span>Catalyst Radar · The watchdog globe</span></p>
       <h1>${esc(heading)}</h1>
       <p class="globe-dek">Every glow is a grouped development. Heat blends how serious it is, how much it could matter to Nigeria, and how strongly it is reported.</p>
